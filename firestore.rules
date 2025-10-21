@@ -1,0 +1,211 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
+    }
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    // 🔓 Public collections
+    match /departments/{departmentId} {
+      allow read, list: if true;
+      allow write: if isAdmin();
+    }
+
+    match /academicYears/{yearId} {
+      allow read, list: if true;
+      allow write: if isAdmin();
+    }
+
+    match /sections/{sectionId} {
+      allow read, list: if true;
+      allow write: if isAdmin();
+    }
+
+    match /courses/{courseId} {
+      allow read, list: if true;
+      allow write: if isAdmin();
+    }
+
+    match /appMetadata/{metaId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /appConfig/{configId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /departmentData/{dataId} {
+      allow read, list: if true;
+      allow write: if isAdmin();
+    }
+
+    // Users
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update, delete: if isAdmin() || isOwner(userId);
+      allow list: if isAdmin();
+    }
+
+    // Devices
+    match /userDevices/{deviceDocId} {
+      allow create, read, update: if isAuthenticated();
+      allow delete: if isAdmin();
+      allow list: if isAdmin();
+    }
+
+    match /deviceRegistrations/{regId} {
+      allow create, read, update: if isAuthenticated();
+      allow delete, list: if isAdmin();
+    }
+
+    match /deviceActivity/{activityId} {
+      allow create, read: if isAuthenticated();
+      allow update, delete, list: if isAdmin();
+    }
+
+    match /deviceSecurityLogs/{logId} {
+      allow create: if isAuthenticated();
+      allow read, update, delete, list: if isAdmin();
+    }
+
+    // Logs
+    match /activityLogs/{logId} {
+      allow create, read: if isAuthenticated();
+      allow update, delete, list: if isAdmin();
+    }
+
+    match /cbaActivityLogs/{logId} {
+      allow create, read: if isAuthenticated();
+      allow update, delete, list: if isAdmin();
+    }
+
+    match /registrationLogs/{logId} {
+      allow create, read: if isAuthenticated();
+      allow update, delete, list: if isAdmin();
+    }
+
+    match /systemLogs/{logId} {
+      allow create: if isAuthenticated();
+      allow read, delete, update, list: if isAdmin();
+    }
+
+    // Events and Announcements
+    match /events/{eventId} {
+      allow read, list: if isAuthenticated();
+      allow write, update, delete: if isAdmin();
+    }
+
+    match /announcements/{announcementId} {
+      allow read, list: if isAuthenticated();
+      allow write, update, delete: if isAdmin();
+    }
+
+    // Attendance
+    match /attendances/{attendanceId} {
+      allow create: if isAuthenticated();
+      allow read: if isAuthenticated();
+      allow update: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow delete, list: if isAdmin();
+    }
+
+    // Sanctions
+    match /sanctions/{sanctionId} {
+      allow read, create: if isAuthenticated();
+      allow update, delete, list: if isAdmin();
+    }
+
+    match /cbaSanctions/{sanctionId} {
+      allow read, create: if isAuthenticated();
+      allow update, delete, list: if isAdmin();
+    }
+
+    match /ccjSanctions/{sanctionId} {
+      allow read, create: if isAuthenticated();
+      allow update, delete, list: if isAdmin();
+    }
+
+    match /ceasSanctions/{sanctionId} {
+      allow read, create: if isAuthenticated();
+      allow update, delete, list: if isAdmin();
+    }
+
+    // Students
+    match /cbaStudents/{studentId} {
+      allow read, list: if isAuthenticated();
+      allow write, update, delete: if isAdmin();
+    }
+
+    match /ccjStudents/{studentId} {
+      allow read, list: if isAuthenticated();
+      allow write, update, delete: if isAdmin();
+    }
+
+    match /ceasStudents/{studentId} {
+      allow read, list: if isAuthenticated();
+      allow write, update, delete: if isAdmin();
+    }
+
+    // Notifications
+    match /notifications/{notificationId} {
+      allow create, read: if isAuthenticated();
+      allow update: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow delete, list: if isAdmin();
+    }
+
+    // Excuse submissions
+    match /excuseSubmissions/{excuseId} {
+      allow create: if isAuthenticated();
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow update, delete, list: if isAdmin();
+    }
+
+    match /excuse_submissions/{excuseId} {
+      allow create: if isAuthenticated();
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow update, delete, list: if isAdmin();
+    }
+
+    // Presence
+    match /presence/{userId} {
+      allow read, write: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+    }
+
+    // Profiles and sessions
+    match /studentProfiles/{profileId} {
+      allow read, list: if isAuthenticated();
+      allow write, update, delete: if isAdmin();
+    }
+
+    match /userSessions/{sessionId} {
+      allow read, write: if isAuthenticated();
+      allow list: if isAdmin();
+    }
+
+    // Feedback
+    match /feedback/{feedbackId} {
+      allow create: if isAuthenticated();
+      allow read, update, delete, list: if isAdmin();
+    }
+
+    // 🔒 Catch-all for unknown collections
+    match /{document=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}
