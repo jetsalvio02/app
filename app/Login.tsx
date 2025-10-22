@@ -3,7 +3,11 @@ import { Ionicons } from "@expo/vector-icons";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import * as LocalAuthentication from "expo-local-authentication";
-import { onAuthStateChanged, signInWithEmailAndPassword } from "firebase/auth";
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  User,
+} from "firebase/auth";
 import {
   addDoc,
   collection,
@@ -68,6 +72,7 @@ const LoginScreen = () => {
     "student"
   );
   const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
 
   // Biometric authentication hook
   const {
@@ -892,7 +897,10 @@ const LoginScreen = () => {
 
   const handleCornerTap = () => {
     if (!loading) {
-      navigation.navigate("Welcome");
+      navigation.reset({
+        index: 0,
+        routes: [{ name: "Welcome" }],
+      });
     }
   };
 
@@ -929,7 +937,7 @@ const LoginScreen = () => {
         showsVerticalScrollIndicator={false}
       >
         <Image
-          source={require("../assets/images/kcc.png")}
+          source={require("../assets/images/blue.png")}
           style={styles.logo}
           accessibilityLabel="SSAO Logo"
         />
