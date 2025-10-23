@@ -288,7 +288,7 @@ const HomeScreen = () => {
     <View style={styles.header}>
       <TouchableOpacity
         style={styles.menuButton}
-        onPress={() => drawerNav.dispatch(DrawerActions.openDrawer())}
+        onPress={() => drawerNav.openDrawer()}
         activeOpacity={0.7}
       >
         <Ionicons name="menu" size={24} color="#12233bff" />

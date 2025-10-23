@@ -1,23 +1,12 @@
-"use client";
-import { Ionicons } from "@expo/vector-icons";
-import { useNavigation } from "@react-navigation/native";
-import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import * as LocalAuthentication from "expo-local-authentication";
-import { router } from "expo-router";
-import * as SecureStore from "expo-secure-store";
-import { onAuthStateChanged, signInWithEmailAndPassword } from "firebase/auth";
-import {
-  addDoc,
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  query,
-  serverTimestamp,
-  updateDoc,
-  where,
-} from "firebase/firestore";
-import React, { useEffect, useState } from "react";
+"use client"
+import { Ionicons } from "@expo/vector-icons"
+import { useNavigation } from "@react-navigation/native"
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack"
+import * as LocalAuthentication from "expo-local-authentication"
+import * as SecureStore from "expo-secure-store"
+import { onAuthStateChanged, signInWithEmailAndPassword } from "firebase/auth"
+import { addDoc, collection, doc, getDoc, getDocs, query, serverTimestamp, updateDoc, where } from "firebase/firestore"
+import React, { useEffect, useState } from "react"
 
 import {
   ActivityIndicator,
@@ -32,134 +21,112 @@ import {
   TextInput,
   TouchableOpacity,
   View,
-} from "react-native";
-import { auth, db } from "../src/firebase/config";
-import type { RootStackParamList } from "../src/navigation/types";
+} from "react-native"
+import { auth, db } from "../src/firebase/config"
+import type { RootStackParamList } from "../src/navigation/types"
 
-import { useBiometricAuth } from "../hooks/useBiometricAuth";
-import { useUserSettings } from "../hooks/useUserSettings";
-import {
-  hasBiometricCredentials,
-  performBiometricLogin,
-  storeBiometricCredentials,
-} from "../utils/biometric-login";
-import {
-  getDeviceInfo,
-  updateDeviceActivity,
-  type DeviceInfo,
-  type UserType,
-} from "../utils/device-security";
+import { useBiometricAuth } from "../hooks/useBiometricAuth"
+import { useUserSettings } from "../hooks/useUserSettings"
+import { hasBiometricCredentials, performBiometricLogin, storeBiometricCredentials } from "../utils/biometric-login"
+import { getDeviceInfo, updateDeviceActivity, type DeviceInfo, type UserType } from "../utils/device-security"
 
-const { width: screenWidth } = Dimensions.get("window");
+const { width: screenWidth } = Dimensions.get("window")
 
 // Comprehensive platform checks for all supported platforms
-const isAndroid = Platform.OS === "android";
-const isIOS = Platform.OS === "ios";
-const isWeb = Platform.OS === "web";
-const isWindows = Platform.OS === "windows";
-const isMacOS = Platform.OS === "macos";
+const isAndroid = Platform.OS === "android"
+const isIOS = Platform.OS === "ios"
+const isWeb = Platform.OS === "web"
+const isWindows = Platform.OS === "windows"
+const isMacOS = Platform.OS === "macos"
 
 // Platform groups for easier conditional logic
-const isMobile = isAndroid || isIOS;
-const isDesktop = isWindows || isMacOS;
-const supportsBiometric = isMobile; // Only mobile platforms support biometric auth
-const supportsSecureStore = !isWeb; // Web doesn't support SecureStore
+const isMobile = isAndroid || isIOS
+const isDesktop = isWindows || isMacOS
+const supportsBiometric = isMobile // Only mobile platforms support biometric auth
+const supportsSecureStore = !isWeb // Web doesn't support SecureStore
 
 const scale = (size: number) => {
   if (isWeb) {
     // On web, use a smaller scaling factor and cap the size
-    const baseWidth = 375;
-    const scaleFactor = Math.min(screenWidth / baseWidth, 1.2); // Cap at 1.2x
-    return Math.min(size * scaleFactor, size * 1.5); // Never exceed 1.5x original size
+    const baseWidth = 375
+    const scaleFactor = Math.min(screenWidth / baseWidth, 1.2) // Cap at 1.2x
+    return Math.min(size * scaleFactor, size * 1.5) // Never exceed 1.5x original size
   }
-  const baseWidth = 375;
-  return (screenWidth / baseWidth) * size;
-};
+  const baseWidth = 375
+  return (screenWidth / baseWidth) * size
+}
 
-type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
+type NavigationProp = NativeStackNavigationProp<RootStackParamList>
 
 const LoginScreen = () => {
-  const navigation = useNavigation<NavigationProp>();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [initializing, setInitializing] = useState(true);
-  const [waitingApproval, setWaitingApproval] = useState(false);
-  const [selectedRole, setSelectedRole] = useState<"student" | "admin">(
-    "student"
-  );
-  const [biometricAvailable, setBiometricAvailable] = useState(false);
-  const [passwordError, setPasswordError] = useState("");
+  const navigation = useNavigation<NavigationProp>()
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
+  const [showPassword, setShowPassword] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [initializing, setInitializing] = useState(true)
+  const [waitingApproval, setWaitingApproval] = useState(false)
+  const [selectedRole, setSelectedRole] = useState<"student" | "admin">("student")
+  const [biometricAvailable, setBiometricAvailable] = useState(false)
+  const [passwordError, setPasswordError] = useState("")
 
   // Biometric authentication hook
-  const {
-    isSupported,
-    isEnrolled,
-    availableTypes,
-    authenticate,
-    checkAvailability,
-  } = useBiometricAuth();
+  const { isSupported, isEnrolled, availableTypes, authenticate, checkAvailability } = useBiometricAuth()
 
   // User settings hook
-  const { settings } = useUserSettings();
+  const { settings } = useUserSettings()
 
   // On mount, check biometric availability and prompt if possible
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (user && !loading) {
-        console.log("👤 User already authenticated, navigating to main app");
+        console.log("👤 User already authenticated, navigating to main app")
       }
-      if (initializing) setInitializing(false);
-    });
+      if (initializing) setInitializing(false)
+    })
 
     // Check biometric availability on mount
-    checkAvailability();
+    checkAvailability()
 
-    return unsubscribe;
-  }, [initializing, loading, checkAvailability]);
+    return unsubscribe
+  }, [initializing, loading, checkAvailability])
 
   // Check biometric login availability
   useEffect(() => {
     const checkBiometricAvailability = async () => {
       if (Platform.OS === "web") {
-        setBiometricAvailable(false);
-        return;
+        setBiometricAvailable(false)
+        return
       }
       if (settings?.biometricEnabled && isSupported && isEnrolled) {
-        const hasCredentials = await hasBiometricCredentials();
-        setBiometricAvailable(hasCredentials);
+        const hasCredentials = await hasBiometricCredentials()
+        setBiometricAvailable(hasCredentials)
       } else {
-        setBiometricAvailable(false);
+        setBiometricAvailable(false)
       }
-    };
-    checkBiometricAvailability();
-  }, [settings?.biometricEnabled, isSupported, isEnrolled]);
+    }
+    checkBiometricAvailability()
+  }, [settings?.biometricEnabled, isSupported, isEnrolled])
 
   const validateEmail = (email: string) => {
-    const re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    return re.test(email);
-  };
+    const re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+    return re.test(email)
+  }
 
   // Enhanced login activity logger
   const logLoginActivity = async (
     userData: UserType,
     deviceInfo: DeviceInfo,
-    loginStatus: "success" | "device_mismatch"
+    loginStatus: "success" | "device_mismatch",
   ) => {
     try {
       const activityData = {
         userId: userData.uid,
         userEmail: userData.email || "",
-        action:
-          loginStatus === "success" ? "login_success" : "login_device_mismatch",
+        action: loginStatus === "success" ? "login_success" : "login_device_mismatch",
         details:
           loginStatus === "success"
-            ? `${
-                userData.fullName || userData.displayName || "User"
-              } logged in successfully${userData.isAdmin ? " (Admin)" : ""}${
-                userData.department ? ` - ${userData.department}` : ""
-              }`
+            ? `${userData.fullName || userData.displayName || "User"} logged in successfully${userData.isAdmin ? " (Admin)" : ""}${userData.department ? ` - ${userData.department}` : ""}`
             : `Login attempt from unregistered device: ${deviceInfo.deviceName} (${deviceInfo.platform})`,
         timestamp: new Date().toISOString(),
         createdAt: serverTimestamp(),
@@ -178,134 +145,113 @@ const LoginScreen = () => {
         ipAddress: "",
         eventId: "",
         eventTitle: "",
-      };
+      }
 
       console.log("📝 Logging login activity:", {
         user: userData.fullName || userData.email,
         status: loginStatus,
         device: deviceInfo.deviceName,
-      });
+      })
 
-      const docRef = await addDoc(collection(db, "activityLogs"), activityData);
-      console.log("✅ Login activity logged successfully with ID:", docRef.id);
-      return docRef.id;
+      const docRef = await addDoc(collection(db, "activityLogs"), activityData)
+      console.log("✅ Login activity logged successfully with ID:", docRef.id)
+      return docRef.id
     } catch (error) {
-      console.error("❌ Error logging login activity:", error);
+      console.error("❌ Error logging login activity:", error)
     }
-  };
+  }
 
   const handleBiometricLogin = async () => {
     try {
-      setLoading(true);
-      console.log("🔐 Attempting biometric login...");
+      setLoading(true)
+      console.log("🔐 Attempting biometric login...")
 
       // First check if biometric credentials exist
-      const { hasBiometricCredentials } = await import(
-        "../utils/biometric-login"
-      );
-      const hasCredentials = await hasBiometricCredentials();
-      console.log("🔍 Biometric credentials available:", hasCredentials);
+      const { hasBiometricCredentials } = await import("../utils/biometric-login")
+      const hasCredentials = await hasBiometricCredentials()
+      console.log("🔍 Biometric credentials available:", hasCredentials)
 
       if (!hasCredentials) {
-        console.log("❌ No biometric credentials stored");
+        console.log("❌ No biometric credentials stored")
         Alert.alert(
           "Biometric Login Failed",
-          "No biometric credentials found. Please login with password first to enable biometric login."
-        );
-        setLoading(false);
-        return;
+          "No biometric credentials found. Please login with password first to enable biometric login.",
+        )
+        setLoading(false)
+        return
       }
 
-      const credentials = await performBiometricLogin();
+      const credentials = await performBiometricLogin()
       if (credentials) {
-        console.log(
-          "✅ Biometric authentication successful, retrieved credentials:",
-          {
-            email: credentials.email,
-            hasPassword: !!credentials.password,
-          }
-        );
+        console.log("✅ Biometric authentication successful, retrieved credentials:", {
+          email: credentials.email,
+          hasPassword: !!credentials.password,
+        })
 
         try {
           // Sign in with Firebase using retrieved credentials
-          await signInWithEmailAndPassword(
-            auth,
-            credentials.email.toLowerCase(),
-            credentials.password
-          );
-          console.log(
-            "✅ Firebase sign-in with biometric credentials successful"
-          );
+          await signInWithEmailAndPassword(auth, credentials.email.toLowerCase(), credentials.password)
+          console.log("✅ Firebase sign-in with biometric credentials successful")
           // Navigation will be handled automatically by RootNavigator based on auth state
         } catch (error) {
-          console.error("❌ Firebase sign-in failed:", error);
-          Alert.alert(
-            "Login Failed",
-            "Biometric login failed. Please try password login."
-          );
+          console.error("❌ Firebase sign-in failed:", error)
+          Alert.alert("Login Failed", "Biometric login failed. Please try password login.")
         }
       } else {
-        console.log("❌ Biometric authentication failed or was cancelled");
+        console.log("❌ Biometric authentication failed or was cancelled")
         Alert.alert(
           "Biometric Login Failed",
-          "Unable to authenticate using biometrics. Please try again or use password login."
-        );
+          "Unable to authenticate using biometrics. Please try again or use password login.",
+        )
       }
     } catch (error) {
-      console.error("❌ Error during biometric login:", error);
+      console.error("❌ Error during biometric login:", error)
       Alert.alert(
         "Biometric Login Error",
-        "An error occurred during biometric authentication. Please use password login instead."
-      );
+        "An error occurred during biometric authentication. Please use password login instead.",
+      )
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+  }
 
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
-      Alert.alert("Error", "Please enter both email and password");
-      return;
+      Alert.alert("Error", "Please enter both email and password")
+      return
     }
 
     if (!validateEmail(email.trim())) {
-      Alert.alert("Error", "Please enter a valid email address");
-      return;
+      Alert.alert("Error", "Please enter a valid email address")
+      return
     }
 
-    setLoading(true);
-    setWaitingApproval(false);
-    setPasswordError(""); // Clear any previous error
-    let deviceInfo: DeviceInfo | undefined;
+    setLoading(true)
+    setWaitingApproval(false)
+    setPasswordError("") // Clear any previous error
+    let deviceInfo: DeviceInfo | undefined
 
     try {
-      console.log("🔐 Attempting login for:", email.trim());
+      console.log("🔐 Attempting login for:", email.trim())
 
       // Get device information first
-      deviceInfo = await getDeviceInfo();
+      deviceInfo = await getDeviceInfo()
 
       // Sign in with Firebase Auth
-      const userCredential = await signInWithEmailAndPassword(
-        auth,
-        email.trim().toLowerCase(),
-        password
-      );
-      const user = userCredential.user;
-      console.log("✅ Firebase authentication successful for:", user.email);
+      const userCredential = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password)
+      const user = userCredential.user
+      console.log("✅ Firebase authentication successful for:", user.email)
 
       // Get user data from Firestore first
-      const userDoc = await getDoc(doc(db, "users", user.uid));
+      const userDoc = await getDoc(doc(db, "users", user.uid))
       if (!userDoc.exists()) {
-        console.warn("⚠️ User document not found in Firestore");
-        Alert.alert(
-          "Error",
-          "User profile not found. Please contact administrator."
-        );
-        await auth.signOut();
-        return;
+        console.warn("⚠️ User document not found in Firestore")
+        Alert.alert("Error", "User profile not found. Please contact administrator.")
+        await auth.signOut()
+        return
       }
 
-      const userData = userDoc.data();
+      const userData = userDoc.data()
       const enhancedUserData: UserType = {
         id: user.uid,
         uid: user.uid,
@@ -318,150 +264,109 @@ const LoginScreen = () => {
         course: userData?.course || "",
         year: userData?.year || "",
         section: userData?.section || "",
-      };
+      }
 
       // Role validation
-      const isStudent = !enhancedUserData.isAdmin;
+      const isStudent = !enhancedUserData.isAdmin
 
       if (selectedRole === "student" && enhancedUserData.isAdmin) {
-        Alert.alert(
-          "Access Denied",
-          "You are not a student. Please select the correct role (Admin)."
-        );
-        await auth.signOut();
-        return;
+        Alert.alert("Access Denied", "You are not a student. Please select the correct role (Admin).")
+        await auth.signOut()
+        return
       }
 
       if (selectedRole === "admin" && !enhancedUserData.isAdmin) {
-        Alert.alert(
-          "Access Denied",
-          "You are not an admin. Please select the correct role (Student)."
-        );
-        await auth.signOut();
-        return;
+        Alert.alert("Access Denied", "You are not an admin. Please select the correct role (Student).")
+        await auth.signOut()
+        return
       }
 
       // Check if user is approved and active (admins bypass this check)
-      if (
-        (userData?.approved === false || userData?.isActive === false) &&
-        !userData?.isAdmin
-      ) {
-        setWaitingApproval(true);
-        setLoading(false);
-        navigation.navigate("WaitingApproval");
-        return;
+      if ((userData?.approved === false || userData?.isActive === false) && !userData?.isAdmin) {
+        setWaitingApproval(true)
+        setLoading(false)
+        navigation.navigate("WaitingApproval")
+        return
       }
 
       // Device registration and blocking verification
-      console.log(
-        "🔒 Starting device registration and blocking verification..."
-      );
+      console.log("🔒 Starting device registration and blocking verification...")
       if (!deviceInfo) {
-        console.error("❌ Device info not available");
-        await auth.signOut();
-        Alert.alert(
-          "Error",
-          "Unable to get device information. Please try again."
-        );
-        return;
+        console.error("❌ Device info not available")
+        await auth.signOut()
+        Alert.alert("Error", "Unable to get device information. Please try again.")
+        return
       }
 
       // At this point, deviceInfo is guaranteed to be defined
-      const deviceInfoSafe = deviceInfo as DeviceInfo;
+      const deviceInfoSafe = deviceInfo as DeviceInfo
 
       // Step 1: Get current device ID
-      const currentDeviceId = deviceInfoSafe.deviceId;
-      console.log("📱 Current device ID:", currentDeviceId);
+      const currentDeviceId = deviceInfoSafe.deviceId
+      console.log("📱 Current device ID:", currentDeviceId)
 
-      // Skip device blocking logic on web due to inconsistent device IDs
-      if (!isWeb) {
-        // Step 2: Check if this device is already registered to a different user
-        // Query users collection for any user with this deviceId except current user
-        const usersQuery = query(
-          collection(db, "users"),
-          where("deviceId", "==", currentDeviceId)
-        );
-        const deviceUsersSnapshot = await getDocs(usersQuery);
+      // Step 2: Check if this device is already registered to a different user
+      // Query users collection for any user with this deviceId except current user
+      const usersQuery = query(collection(db, "users"), where("deviceId", "==", currentDeviceId))
+      const deviceUsersSnapshot = await getDocs(usersQuery)
 
-        let deviceAlreadyRegistered = false;
-        let registeredToCurrentUser = false;
+      let deviceAlreadyRegistered = false
+      let registeredToCurrentUser = false
 
-        deviceUsersSnapshot.forEach((doc: any) => {
-          const userData = doc.data();
-          if (doc.id !== user.uid) {
-            deviceAlreadyRegistered = true;
-            console.log(
-              "❌ Device already registered to another user:",
-              userData.email
-            );
-          } else {
-            registeredToCurrentUser = true;
-            console.log("✅ Device registered to current user");
-          }
-        });
-
-        // If device is registered to another user, block login
-        if (deviceAlreadyRegistered) {
-          console.log(
-            "🚫 Blocking login - device registered to another account"
-          );
-          // Log the device mismatch attempt
-          await logLoginActivity(
-            enhancedUserData,
-            deviceInfoSafe,
-            "device_mismatch"
-          );
-          await auth.signOut();
-          Alert.alert(
-            "Access Denied",
-            "This device is already registered to another account.",
-            [{ text: "OK" }]
-          );
-          return;
-        }
-
-        // Step 3: If device not registered to current user, register it (first login on this device)
-        if (!registeredToCurrentUser) {
-          console.log("🔗 Registering device to user account (first login)");
-          // Update user document with deviceId
-          await updateDoc(doc(db, "users", user.uid), {
-            deviceId: currentDeviceId,
-            deviceRegisteredAt: serverTimestamp(),
-            lastDeviceUpdate: serverTimestamp(),
-          });
-          // Save device ID locally using SecureStore
-          try {
-            await SecureStore.setItemAsync("deviceId", currentDeviceId);
-            console.log("✅ Device ID saved to SecureStore");
-          } catch (error) {
-            console.warn("⚠️ Failed to save device ID to SecureStore:", error);
-            // Continue anyway, as Firestore is the source of truth
-          }
+      deviceUsersSnapshot.forEach((doc: any) => {
+        const userData = doc.data()
+        if (doc.id !== user.uid) {
+          deviceAlreadyRegistered = true
+          console.log("❌ Device already registered to another user:", userData.email)
         } else {
-          console.log("✅ Device already registered to this user");
+          registeredToCurrentUser = true
+          console.log("✅ Device registered to current user")
+        }
+      })
+
+      // If device is registered to another user, block login
+      if (deviceAlreadyRegistered) {
+        console.log("🚫 Blocking login - device registered to another account")
+        // Log the device mismatch attempt
+        await logLoginActivity(enhancedUserData, deviceInfoSafe, "device_mismatch")
+        await auth.signOut()
+        Alert.alert("Access Denied", "This device is already registered to another account.", [{ text: "OK" }])
+        return
+      }
+
+      // Step 3: If device not registered to current user, register it (first login on this device)
+      if (!registeredToCurrentUser) {
+        console.log("🔗 Registering device to user account (first login)")
+        // Update user document with deviceId
+        await updateDoc(doc(db, "users", user.uid), {
+          deviceId: currentDeviceId,
+          deviceRegisteredAt: serverTimestamp(),
+          lastDeviceUpdate: serverTimestamp(),
+        })
+        // Save device ID locally using SecureStore
+        try {
+          await SecureStore.setItemAsync("deviceId", currentDeviceId)
+          console.log("✅ Device ID saved to SecureStore")
+        } catch (error) {
+          console.warn("⚠️ Failed to save device ID to SecureStore:", error)
+          // Continue anyway, as Firestore is the source of truth
         }
       } else {
-        console.log("🌐 Skipping device registration check on web platform");
-        // On web, still update device activity for logging purposes
-        await updateDoc(doc(db, "users", user.uid), {
-          lastLoginDevice: deviceInfoSafe.deviceName,
-          lastLoginPlatform: deviceInfoSafe.platform,
-          lastDeviceUpdate: serverTimestamp(),
-        });
+        console.log("✅ Device already registered to this user")
       }
 
       // Step 4: Proceed with login
-      console.log("✅ Device verification passed, proceeding with login");
+      console.log("✅ Device verification passed, proceeding with login")
 
       console.log("👤 User data loaded:", {
         name: enhancedUserData.fullName,
         email: enhancedUserData.email,
         isAdmin: enhancedUserData.isAdmin,
         department: enhancedUserData.department,
-      });
+      })
 
       // Update device activity
-      await updateDeviceActivity(user.uid, deviceInfoSafe.deviceId);
+      await updateDeviceActivity(user.uid, deviceInfoSafe.deviceId)
 
       // Update last login timestamp
       await updateDoc(doc(db, "users", user.uid), {
@@ -470,27 +375,22 @@ const LoginScreen = () => {
         lastLoginDevice: deviceInfoSafe.deviceName,
         lastLoginPlatform: deviceInfoSafe.platform,
         lastDeviceUpdate: serverTimestamp(),
-      });
+      })
 
       // Store biometric credentials for future biometric login (requires OTP verification)
       try {
-        console.log("🔧 Checking biometric storage conditions:");
-        console.log(
-          "  - settings.biometricEnabled:",
-          settings?.biometricEnabled
-        );
+        console.log("🔧 Checking biometric storage conditions:")
+        console.log("  - settings.biometricEnabled:", settings?.biometricEnabled)
 
         if (settings?.biometricEnabled && Platform.OS !== "web") {
           // Check biometric availability directly
-          const hasHardware = await LocalAuthentication.hasHardwareAsync();
-          const isEnrolled = await LocalAuthentication.isEnrolledAsync();
-          console.log("  - hasHardware:", hasHardware);
-          console.log("  - isEnrolled:", isEnrolled);
+          const hasHardware = await LocalAuthentication.hasHardwareAsync()
+          const isEnrolled = await LocalAuthentication.isEnrolledAsync()
+          console.log("  - hasHardware:", hasHardware)
+          console.log("  - isEnrolled:", isEnrolled)
 
           if (hasHardware && isEnrolled) {
-            console.log(
-              "✅ All conditions met, but OTP verification required before storing biometric credentials"
-            );
+            console.log("✅ All conditions met, but OTP verification required before storing biometric credentials")
 
             // Show OTP verification prompt for biometric login setup
             Alert.alert(
@@ -501,44 +401,29 @@ const LoginScreen = () => {
                   text: "Send OTP",
                   onPress: async () => {
                     try {
-                      console.log(
-                        "📧 Sending OTP for biometric login setup..."
-                      );
+                      console.log("📧 Sending OTP for biometric login setup...")
 
                       // TODO: Implement OTP sending logic here
                       // For now, we'll simulate OTP verification
-                      const otpVerified = true; // This should come from actual OTP verification
+                      const otpVerified = true // This should come from actual OTP verification
 
                       if (otpVerified) {
-                        console.log(
-                          "✅ OTP verified, storing biometric credentials..."
-                        );
-                        await storeBiometricCredentials(user.email!, password);
-                        console.log(
-                          "✅ Biometric credentials stored successfully with OTP verification"
-                        );
+                        console.log("✅ OTP verified, storing biometric credentials...")
+                        await storeBiometricCredentials(user.email!, password)
+                        console.log("✅ Biometric credentials stored successfully with OTP verification")
 
                         Alert.alert(
                           "✅ Biometric Login Enabled",
                           "Your biometric login has been successfully enabled!\n\nYou can now use Face ID or fingerprint to quickly access the app from the Welcome screen.",
-                          [{ text: "Great!", style: "default" }]
-                        );
+                          [{ text: "Great!", style: "default" }],
+                        )
                       } else {
-                        console.log("❌ OTP verification failed");
-                        Alert.alert(
-                          "OTP Verification Failed",
-                          "Please try again or contact support."
-                        );
+                        console.log("❌ OTP verification failed")
+                        Alert.alert("OTP Verification Failed", "Please try again or contact support.")
                       }
                     } catch (error) {
-                      console.error(
-                        "❌ Failed to store biometric credentials after OTP:",
-                        error
-                      );
-                      Alert.alert(
-                        "Setup Failed",
-                        "Failed to enable biometric login. Please try again."
-                      );
+                      console.error("❌ Failed to store biometric credentials after OTP:", error)
+                      Alert.alert("Setup Failed", "Failed to enable biometric login. Please try again.")
                     }
                   },
                 },
@@ -546,47 +431,38 @@ const LoginScreen = () => {
                   text: "Skip for Now",
                   style: "cancel",
                   onPress: () => {
-                    console.log("⏭️ User skipped biometric login setup");
+                    console.log("⏭️ User skipped biometric login setup")
                   },
                 },
-              ]
-            );
+              ],
+            )
           } else {
-            console.log("❌ Biometric hardware not available or not enrolled");
+            console.log("❌ Biometric hardware not available or not enrolled")
           }
         } else {
-          console.log("❌ Biometric not enabled in settings or running on web");
+          console.log("❌ Biometric not enabled in settings or running on web")
         }
       } catch (error) {
-        console.error("❌ Failed to store biometric credentials:", error);
+        console.error("❌ Failed to store biometric credentials:", error)
         // Don't block login if biometric storage fails
       }
 
       // Log successful login activity
-      await logLoginActivity(enhancedUserData, deviceInfoSafe, "success");
+      await logLoginActivity(enhancedUserData, deviceInfoSafe, "success")
 
-      // Navigate to Main app with appropriate initial screen based on user role
-      if (enhancedUserData.isAdmin) {
-        // navigation.navigate("Main", { screen: "Dashboard" });
-        router.push("/(tabs)/HomeScreen");
-      } else {
-        // navigation.navigate("Main", { screen: "Home" });
-        router.push("/(tabs)/HomeScreen");
-      }
+      // Navigate to Dashboard
+      navigation.navigate("Main", { screen: "Dashboard" })
 
       // Show success message for admin users
       if (enhancedUserData.isAdmin) {
-        console.log(" Admin user logged in:", enhancedUserData.fullName);
+        console.log(" Admin user logged in:", enhancedUserData.fullName)
         Alert.alert(
           "Welcome Admin!",
           `Welcome back, ${enhancedUserData.fullName}!\n\n Administrative Access Granted\n Device: ${deviceInfoSafe.deviceName}\n Secure Login Verified`,
-          [{ text: "Continue", style: "default" }]
-        );
+          [{ text: "Continue", style: "default" }],
+        )
       } else {
-        console.log(
-          " Student logged in from registered device:",
-          deviceInfoSafe.deviceName
-        );
+        console.log(" Student logged in from registered device:", deviceInfoSafe.deviceName)
         // Optional: Show welcome message for students
         // Alert.alert(
         //   "Welcome Back! ",
@@ -595,7 +471,7 @@ const LoginScreen = () => {
         // )
       }
 
-      console.log(" Login process completed successfully");
+      console.log(" Login process completed successfully")
     } catch (error: any) {
       // Handle wrong passwords - show inline error on web, alert on mobile
       if (
@@ -604,91 +480,74 @@ const LoginScreen = () => {
         error.code === "auth/invalid-login-credentials"
       ) {
         if (Platform.OS === "web") {
-          setPasswordError(
-            "The password you entered is incorrect. Please try again."
-          );
+          setPasswordError("The password you entered is incorrect. Please try again.")
         } else {
           Alert.alert(
             "Incorrect Password",
             "The password you entered is incorrect. Please try again.\n\nIf you forgot your password, use the 'Forgot Password' option.",
-            [{ text: "OK" }]
-          );
+            [{ text: "OK" }],
+          )
         }
-        return;
+        return
       }
 
       // Only handle non-credential errors
-      let message = "Login failed. Please try again.";
+      let message = "Login failed. Please try again."
 
       switch (error.code) {
         case "auth/user-not-found":
-          message =
-            "No account found with this email address.\n\nPlease check your email or create a new account.";
-          break;
+          message = "No account found with this email address.\n\nPlease check your email or create a new account."
+          break
         case "auth/invalid-email":
-          message =
-            "The email address format is not valid.\n\nPlease enter a valid email address.";
-          break;
+          message = "The email address format is not valid.\n\nPlease enter a valid email address."
+          break
         case "auth/too-many-requests":
           message =
-            "Account temporarily locked due to too many failed login attempts.\n\nPlease wait a few minutes and try again.";
-          break;
+            "Account temporarily locked due to too many failed login attempts.\n\nPlease wait a few minutes and try again."
+          break
         case "auth/network-request-failed":
-          message =
-            "Network error occurred.\n\nPlease check your internet connection and try again.";
-          break;
+          message = "Network error occurred.\n\nPlease check your internet connection and try again."
+          break
         case "auth/user-disabled":
-          message =
-            "This account has been disabled.\n\nPlease contact the administrator for assistance.";
-          break;
+          message = "This account has been disabled.\n\nPlease contact the administrator for assistance."
+          break
         case "auth/operation-not-allowed":
-          message =
-            "⚠️ Email/password sign-in is not enabled.\n\nPlease contact the administrator.";
-          break;
+          message = "⚠️ Email/password sign-in is not enabled.\n\nPlease contact the administrator."
+          break
         default:
           if (error.message.includes("Device")) {
-            message = `Device Security Error:\n\n${error.message}`;
+            message = `Device Security Error:\n\n${error.message}`
           } else {
-            message = `Login failed:\n\n${error.message}`;
+            message = `Login failed:\n\n${error.message}`
           }
       }
 
-      Alert.alert("Login Failed", message);
+      Alert.alert("Login Failed", message)
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+  }
 
   // Show loading screen while checking auth state
   if (initializing) {
     return (
       <View style={styles.loadingContainer}>
-        <Image
-          source={require("../assets/images/kcc.png")}
-          style={styles.loadingLogo}
-        />
+        <Image source={require("../assets/images/kcc.png")} style={styles.loadingLogo} />
         <ActivityIndicator size="large" color="#408EE0" />
         <Text style={styles.loadingText}>Initializing...</Text>
       </View>
-    );
+    )
   }
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-      style={styles.container}
-    >
+    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.container}>
       <ScrollView
         contentContainerStyle={styles.scrollContainer}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.contentWrapper}>
-          <Image
-            source={require("../assets/images/blue.png")}
-            style={styles.logo}
-            accessibilityLabel="SSAO Logo"
-          />
+          <Image source={require("../assets/images/blue.png")} style={styles.logo} accessibilityLabel="SSAO Logo" />
 
           <View style={styles.card}>
             <Text style={styles.title}>SSAO Attendance</Text>
@@ -696,23 +555,12 @@ const LoginScreen = () => {
 
             {/* Enhanced Security Notice */}
             <View style={styles.securityNotice}>
-              <Ionicons
-                name="shield-checkmark"
-                size={scale(16)}
-                color="#10B981"
-              />
-              <Text style={styles.securityText}>
-                Device Authentication & Security Enabled
-              </Text>
+              <Ionicons name="shield-checkmark" size={scale(16)} color="#10B981" />
+              <Text style={styles.securityText}>Device Authentication & Security Enabled</Text>
             </View>
 
             <View style={styles.inputContainer}>
-              <Ionicons
-                name="mail"
-                size={scale(20)}
-                color="#408EE0"
-                style={styles.inputIcon}
-              />
+              <Ionicons name="mail" size={scale(20)} color="#408EE0" style={styles.inputIcon} />
               <TextInput
                 placeholder="Email Address"
                 style={styles.input}
@@ -729,19 +577,14 @@ const LoginScreen = () => {
             </View>
 
             <View style={styles.inputContainer}>
-              <Ionicons
-                name="lock-closed"
-                size={scale(20)}
-                color="#408EE0"
-                style={styles.inputIcon}
-              />
+              <Ionicons name="lock-closed" size={scale(20)} color="#408EE0" style={styles.inputIcon} />
               <TextInput
                 placeholder="Password"
                 style={styles.input}
                 value={password}
                 onChangeText={(text) => {
-                  setPassword(text);
-                  if (passwordError) setPasswordError(""); // Clear error when password changes
+                  setPassword(text)
+                  if (passwordError) setPasswordError("") // Clear error when password changes
                 }}
                 secureTextEntry={!showPassword}
                 placeholderTextColor="#9CA3AF"
@@ -752,56 +595,32 @@ const LoginScreen = () => {
               <TouchableOpacity
                 style={styles.eyeIcon}
                 onPress={() => setShowPassword(!showPassword)}
-                accessibilityLabel={
-                  showPassword ? "Hide password" : "Show password"
-                }
+                accessibilityLabel={showPassword ? "Hide password" : "Show password"}
                 disabled={loading}
               >
-                <Ionicons
-                  name={showPassword ? "eye-off" : "eye"}
-                  size={scale(22)}
-                  color="#408EE0"
-                />
+                <Ionicons name={showPassword ? "eye-off" : "eye"} size={scale(22)} color="#408EE0" />
               </TouchableOpacity>
             </View>
 
             {/* Password Error Text */}
-            {passwordError ? (
-              <Text style={styles.errorText}>{passwordError}</Text>
-            ) : null}
+            {passwordError ? <Text style={styles.errorText}>{passwordError}</Text> : null}
 
             {/* Role Selection */}
             <View style={styles.roleContainer}>
               <Text style={styles.roleLabel}>Login as:</Text>
               <View style={styles.roleButtons}>
                 <TouchableOpacity
-                  style={[
-                    styles.roleButton,
-                    selectedRole === "student" && styles.selectedRoleButton,
-                  ]}
+                  style={[styles.roleButton, selectedRole === "student" && styles.selectedRoleButton]}
                   onPress={() => setSelectedRole("student")}
                   disabled={loading}
                 >
-                  <Ionicons
-                    name="school"
-                    size={16}
-                    color={selectedRole === "student" ? "#FFFFFF" : "#408EE0"}
-                  />
-                  <Text
-                    style={[
-                      styles.roleButtonText,
-                      selectedRole === "student" &&
-                        styles.selectedRoleButtonText,
-                    ]}
-                  >
+                  <Ionicons name="school" size={16} color={selectedRole === "student" ? "#FFFFFF" : "#408EE0"} />
+                  <Text style={[styles.roleButtonText, selectedRole === "student" && styles.selectedRoleButtonText]}>
                     Student
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={[
-                    styles.roleButton,
-                    selectedRole === "admin" && styles.selectedRoleButton,
-                  ]}
+                  style={[styles.roleButton, selectedRole === "admin" && styles.selectedRoleButton]}
                   onPress={() => setSelectedRole("admin")}
                   disabled={loading}
                 >
@@ -810,12 +629,7 @@ const LoginScreen = () => {
                     size={16}
                     color={selectedRole === "admin" ? "#FFFFFF" : "#408EE0"}
                   />
-                  <Text
-                    style={[
-                      styles.roleButtonText,
-                      selectedRole === "admin" && styles.selectedRoleButtonText,
-                    ]}
-                  >
+                  <Text style={[styles.roleButtonText, selectedRole === "admin" && styles.selectedRoleButtonText]}>
                     Admin
                   </Text>
                 </TouchableOpacity>
@@ -833,10 +647,7 @@ const LoginScreen = () => {
             {/* Biometric Login Button */}
             {supportsBiometric && (
               <TouchableOpacity
-                style={[
-                  styles.biometricButton,
-                  loading && styles.disabledButton,
-                ]}
+                style={[styles.biometricButton, loading && styles.disabledButton]}
                 onPress={handleBiometricLogin}
                 disabled={loading}
                 accessibilityLabel="Biometric login button"
@@ -845,16 +656,12 @@ const LoginScreen = () => {
                 {loading ? (
                   <View style={styles.loadingButtonContent}>
                     <ActivityIndicator size="small" color="#408EE0" />
-                    <Text style={styles.loadingBiometricButtonText}>
-                      Authenticating...
-                    </Text>
+                    <Text style={styles.loadingBiometricButtonText}>Authenticating...</Text>
                   </View>
                 ) : (
                   <View style={styles.biometricButtonContent}>
                     <Ionicons name="finger-print" size={24} color="#408EE0" />
-                    <Text style={styles.biometricButtonText}>
-                      Login with Biometrics
-                    </Text>
+                    <Text style={styles.biometricButtonText}>Login with Biometrics</Text>
                   </View>
                 )}
               </TouchableOpacity>
@@ -870,9 +677,7 @@ const LoginScreen = () => {
               {loading ? (
                 <View style={styles.loadingButtonContent}>
                   <ActivityIndicator size="small" color="#fff" />
-                  <Text style={styles.loadingButtonText}>
-                    Verifying Device & Credentials...
-                  </Text>
+                  <Text style={styles.loadingButtonText}>Verifying Device & Credentials...</Text>
                 </View>
               ) : (
                 <View style={styles.loginButtonContent}>
@@ -884,9 +689,7 @@ const LoginScreen = () => {
 
             {selectedRole === "student" && (
               <View style={styles.signupContainer}>
-                <Text style={styles.noAccountText}>
-                  Don't have an account?{" "}
-                </Text>
+                <Text style={styles.noAccountText}>Don't have an account? </Text>
                 <TouchableOpacity
                   onPress={() => navigation.navigate("SignUp")}
                   accessibilityLabel="Sign up link"
@@ -917,18 +720,14 @@ const LoginScreen = () => {
           </View>
 
           <View style={styles.versionInfo}>
-            <Text style={styles.versionText}>
-              Supreme Students Affairs Organizations
-            </Text>
-            <Text style={styles.copyrightText}>
-              © 2025 Kabankalan Catholic College Inc.
-            </Text>
+            <Text style={styles.versionText}>Supreme Students Affairs Organizations</Text>
+            <Text style={styles.copyrightText}>© 2025 Kabankalan Catholic College Inc.</Text>
           </View>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
-  );
-};
+  )
+}
 
 const styles = StyleSheet.create({
   container: {
@@ -990,8 +789,7 @@ const styles = StyleSheet.create({
         elevation: 4,
       },
       web: {
-        boxShadow:
-          "0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06)",
+        boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06)",
       },
     }),
   },
@@ -1253,6 +1051,6 @@ const styles = StyleSheet.create({
     marginBottom: scale(16),
     marginTop: scale(-8),
   },
-});
+})
 
-export default LoginScreen;
+export default LoginScreen
