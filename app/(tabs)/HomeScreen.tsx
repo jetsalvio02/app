@@ -1,8 +1,8 @@
-"use client"
+"use client";
 
-import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons"
-import { useFocusEffect, useNavigation } from "@react-navigation/native"
-import React, { useEffect, useState } from "react"
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Dimensions,
@@ -15,179 +15,210 @@ import {
   Text,
   TouchableOpacity,
   View,
-} from "react-native"
-import { SafeAreaView } from "react-native-safe-area-context"
-import { useDeviceVerification } from "../../hooks/useDeviceVerification"
-import { useAuth } from "../../src/context/AuthContext"
-import { auth, db } from "../../src/firebase/config"
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useDeviceVerification } from "../../hooks/useDeviceVerification";
+import { useAuth } from "../../src/context/AuthContext";
+import { auth, db } from "../../src/firebase/config";
 
-import type { DrawerNavigationProp } from "@react-navigation/drawer"
-import type { NativeStackNavigationProp } from "@react-navigation/native-stack"
-import { onAuthStateChanged } from "firebase/auth"
-import { collection, doc, getDoc, getDocs, onSnapshot, orderBy, query, updateDoc, where } from "firebase/firestore"
-import type { DrawerStackParamList, RootStackParamList } from "../../src/navigation/types"
+import type { DrawerNavigationProp } from "@react-navigation/drawer";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import { onAuthStateChanged } from "firebase/auth";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  orderBy,
+  query,
+  updateDoc,
+  where,
+} from "firebase/firestore";
+import type {
+  DrawerStackParamList,
+  RootStackParamList,
+} from "../../src/navigation/types";
 
-const { width: screenWidth, height: screenHeight } = Dimensions.get("window")
-const isIOS = Platform.OS === "ios"
+const { width: screenWidth, height: screenHeight } = Dimensions.get("window");
+const isIOS = Platform.OS === "ios";
 
 const HomeScreen = () => {
-  const stackNav = useNavigation<NativeStackNavigationProp<RootStackParamList>>()
-  const drawerNav = useNavigation<DrawerNavigationProp<DrawerStackParamList>>()
-  const { user } = useAuth()
-  const { isVerifying, isVerified, error } = useDeviceVerification()
-  const [fullName, setFullName] = useState("")
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [notifCount, setNotifCount] = useState(0)
-  const [currentUser, setCurrentUser] = useState<any>(null)
+  // const navigation =
+  //   useNavigation<DrawerNavigationProp<DrawerStackParamList>>();
+  const stackNav =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const drawerNav = useNavigation<DrawerNavigationProp<DrawerStackParamList>>();
+  const { user } = useAuth();
+  const { isVerifying, isVerified, error } = useDeviceVerification();
+  const [fullName, setFullName] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [notifCount, setNotifCount] = useState(0);
+  const [currentUser, setCurrentUser] = useState<any>(null);
 
   // Set up auth state listener
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
-        setCurrentUser(user)
+        setCurrentUser(user);
         try {
-          const docRef = doc(db, "users", user.uid)
-          const docSnap = await getDoc(docRef)
+          const docRef = doc(db, "users", user.uid);
+          const docSnap = await getDoc(docRef);
           if (docSnap.exists()) {
-            const userData = docSnap.data()
-            const rawFirstName = userData.fullName?.split(" ")[0] || ""
-            const capitalizedFirstName = rawFirstName.charAt(0).toUpperCase() + rawFirstName.slice(1).toLowerCase()
-            setFullName(capitalizedFirstName)
+            const userData = docSnap.data();
+            const rawFirstName = userData.fullName?.split(" ")[0] || "";
+            const capitalizedFirstName =
+              rawFirstName.charAt(0).toUpperCase() +
+              rawFirstName.slice(1).toLowerCase();
+            setFullName(capitalizedFirstName);
           }
         } catch (err) {
-          console.log("Error fetching user data:", err)
+          console.log("Error fetching user data:", err);
         }
       } else {
-        setCurrentUser(null)
+        setCurrentUser(null);
       }
-      setLoading(false)
-    })
+      setLoading(false);
+    });
 
-    return () => unsubscribe()
-  }, [])
+    return () => unsubscribe();
+  }, []);
 
   // Set up real-time notification count listener
   useEffect(() => {
-    if (!currentUser?.uid) return
+    if (!currentUser?.uid) return;
 
-    console.log("🔔 Setting up notification count listener for user:", currentUser.uid)
+    console.log(
+      "🔔 Setting up notification count listener for user:",
+      currentUser.uid
+    );
 
     const notificationsQuery = query(
       collection(db, "notifications"),
       where("userId", "==", currentUser.uid),
       where("isRead", "==", false),
-      orderBy("createdAt", "desc"),
-    )
+      orderBy("createdAt", "desc")
+    );
 
     const unsubscribe = onSnapshot(
       notificationsQuery,
       (snapshot) => {
-        const unreadCount = snapshot.docs.length
-        console.log("🔔 Unread notifications count updated:", unreadCount)
-        setNotifCount(unreadCount)
+        const unreadCount = snapshot.docs.length;
+        console.log("🔔 Unread notifications count updated:", unreadCount);
+        setNotifCount(unreadCount);
       },
       (error) => {
-        console.error("❌ Error listening to notifications:", error)
+        console.error("❌ Error listening to notifications:", error);
         // Fallback: try to get count from events and announcements
-        fetchFallbackNotificationCount()
-      },
-    )
+        fetchFallbackNotificationCount();
+      }
+    );
 
     return () => {
-      console.log("🔌 Disconnecting notification count listener")
-      unsubscribe()
-    }
-  }, [currentUser?.uid])
+      console.log("🔌 Disconnecting notification count listener");
+      unsubscribe();
+    };
+  }, [currentUser?.uid]);
 
   // Fallback method to count notifications from events and announcements
   const fetchFallbackNotificationCount = async () => {
-    if (!currentUser?.uid) return
+    if (!currentUser?.uid) return;
 
     try {
       // Count recent events (last 7 days) as potential notifications
-      const eventsQuery = query(collection(db, "events"), orderBy("date", "desc"))
-      const announcementsQuery = query(collection(db, "announcements"), orderBy("date", "desc"))
+      const eventsQuery = query(
+        collection(db, "events"),
+        orderBy("date", "desc")
+      );
+      const announcementsQuery = query(
+        collection(db, "announcements"),
+        orderBy("date", "desc")
+      );
 
       const [eventsSnapshot, announcementsSnapshot] = await Promise.all([
         getDocs(eventsQuery),
         getDocs(announcementsQuery),
-      ])
+      ]);
 
-      const now = new Date()
-      const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+      const now = new Date();
+      const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
-      let fallbackCount = 0
+      let fallbackCount = 0;
 
       // Count recent events
       eventsSnapshot.docs.forEach((doc) => {
-        const data = doc.data()
-        const eventDate = new Date(data.date)
+        const data = doc.data();
+        const eventDate = new Date(data.date);
         if (eventDate >= sevenDaysAgo) {
-          fallbackCount++
+          fallbackCount++;
         }
-      })
+      });
 
       // Count recent announcements
       announcementsSnapshot.docs.forEach((doc) => {
-        const data = doc.data()
-        const announcementDate = data.date ? new Date(data.date) : new Date(data.createdAt?.toDate?.() || now)
+        const data = doc.data();
+        const announcementDate = data.date
+          ? new Date(data.date)
+          : new Date(data.createdAt?.toDate?.() || now);
         if (announcementDate >= sevenDaysAgo) {
-          fallbackCount++
+          fallbackCount++;
         }
-      })
+      });
 
-      console.log("📊 Fallback notification count:", fallbackCount)
-      setNotifCount(Math.min(fallbackCount, 99)) // Cap at 99
+      console.log("📊 Fallback notification count:", fallbackCount);
+      setNotifCount(Math.min(fallbackCount, 99)); // Cap at 99
     } catch (error) {
-      console.error("❌ Error fetching fallback notification count:", error)
+      console.error("❌ Error fetching fallback notification count:", error);
       // Set a default count of 2 as requested
-      setNotifCount(2)
+      setNotifCount(2);
     }
-  }
+  };
 
   // Refresh notification count when screen comes into focus
   useFocusEffect(
     React.useCallback(() => {
       if (currentUser?.uid) {
-        console.log("🔄 Screen focused, refreshing notification count")
+        console.log("🔄 Screen focused, refreshing notification count");
         // The real-time listener will automatically update the count
         // But we can also trigger a manual refresh if needed
       }
-    }, [currentUser?.uid]),
-  )
+    }, [currentUser?.uid])
+  );
 
   const onRefresh = async () => {
-    setRefreshing(true)
+    setRefreshing(true);
 
     // Refresh user data
     if (currentUser) {
       try {
-        const docRef = doc(db, "users", currentUser.uid)
-        const docSnap = await getDoc(docRef)
+        const docRef = doc(db, "users", currentUser.uid);
+        const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
-          const userData = docSnap.data()
-          const rawFirstName = userData.fullName?.split(" ")[0] || ""
-          const capitalizedFirstName = rawFirstName.charAt(0).toUpperCase() + rawFirstName.slice(1).toLowerCase()
-          setFullName(capitalizedFirstName)
+          const userData = docSnap.data();
+          const rawFirstName = userData.fullName?.split(" ")[0] || "";
+          const capitalizedFirstName =
+            rawFirstName.charAt(0).toUpperCase() +
+            rawFirstName.slice(1).toLowerCase();
+          setFullName(capitalizedFirstName);
         }
       } catch (err) {
-        console.log("Error refreshing user data:", err)
+        console.log("Error refreshing user data:", err);
       }
     }
 
     // The notification count will be automatically updated by the real-time listener
     setTimeout(() => {
-      setRefreshing(false)
-    }, 1000)
-  }
+      setRefreshing(false);
+    }, 1000);
+  };
 
   const goToAuthScreen = (type: "checkin" | "checkout") => {
-    stackNav.navigate("TimeInOut", { type, fullName })
-  }
-  
+    stackNav.navigate("TimeInOut", { type, fullName });
+  };
+
   const handleNotificationPress = async () => {
-    console.log("🔔 Navigating to notifications, current count:", notifCount)
+    console.log("🔔 Navigating to notifications, current count:", notifCount);
 
     // Mark all unread notifications as read
     if (currentUser?.uid) {
@@ -196,21 +227,23 @@ const HomeScreen = () => {
           collection(db, "notifications"),
           where("userId", "==", currentUser.uid),
           where("isRead", "==", false)
-        )
-        const snapshot = await getDocs(notificationsQuery)
-        const updatePromises = snapshot.docs.map(docSnap => updateDoc(doc(db, "notifications", docSnap.id), { isRead: true }))
-        await Promise.all(updatePromises)
-        console.log("✅ All notifications marked as read")
+        );
+        const snapshot = await getDocs(notificationsQuery);
+        const updatePromises = snapshot.docs.map((docSnap) =>
+          updateDoc(doc(db, "notifications", docSnap.id), { isRead: true })
+        );
+        await Promise.all(updatePromises);
+        console.log("✅ All notifications marked as read");
         // Reset count immediately
-        setNotifCount(0)
+        setNotifCount(0);
       } catch (error) {
-        console.error("❌ Error marking notifications as read:", error)
+        console.error("❌ Error marking notifications as read:", error);
       }
     }
 
-    drawerNav.navigate("Notifications")
-  }
-  
+    drawerNav.navigate("Notifications");
+  };
+
   const quickActions = [
     {
       id: "checkin",
@@ -228,8 +261,8 @@ const HomeScreen = () => {
       backgroundColor: "#FEF2F2",
       onPress: () => goToAuthScreen("checkout"),
     },
-  ]
-  
+  ];
+
   const navigationItems = [
     {
       id: "attendance",
@@ -249,34 +282,55 @@ const HomeScreen = () => {
       icon: "calendar-outline",
       onPress: () => drawerNav.navigate("Events"),
     },
-  ]
+  ];
 
   const renderHeader = () => (
     <View style={styles.header}>
+      <TouchableOpacity
+        style={styles.menuButton}
+        onPress={() => drawerNav.dispatch(DrawerActions.openDrawer())}
+        activeOpacity={0.7}
+      >
+        <Ionicons name="menu" size={24} color="#12233bff" />
+      </TouchableOpacity>
       <View style={styles.headerContent}>
         <Text style={styles.headerGreeting}>Good day!</Text>
-        <Text style={styles.headerName}>{loading ? "Loading..." : fullName ? `${fullName}` : "Student"}</Text>
+        <Text style={styles.headerName}>
+          {loading ? "Loading..." : fullName ? `${fullName}` : "Student"}
+        </Text>
       </View>
-      <TouchableOpacity style={styles.notificationButton} onPress={handleNotificationPress} activeOpacity={0.7}>
+      <TouchableOpacity
+        style={styles.notificationButton}
+        onPress={handleNotificationPress}
+        activeOpacity={0.7}
+      >
         <Ionicons name="notifications-outline" size={24} color="#1F2937" />
         {notifCount > 0 && (
           <View style={styles.notificationBadge}>
-            <Text style={styles.badgeText}>{notifCount > 99 ? "99+" : notifCount.toString()}</Text>
+            <Text style={styles.badgeText}>
+              {notifCount > 99 ? "99+" : notifCount.toString()}
+            </Text>
           </View>
         )}
       </TouchableOpacity>
     </View>
-  )
+  );
 
   const renderBanner = () => (
     <View style={styles.bannerContainer}>
-      <Image source={require("../../assets/images/banner.png")} style={styles.bannerImage} resizeMode="cover" />
+      <Image
+        source={require("../../assets/images/banner.png")}
+        style={styles.bannerImage}
+        resizeMode="cover"
+      />
       <View style={styles.bannerOverlay}>
         <Text style={styles.bannerTitle}>SSAO Attendance</Text>
-        <Text style={styles.bannerSubtitle}>Quick & Secure Attendance Application</Text>
+        <Text style={styles.bannerSubtitle}>
+          Quick & Secure Attendance Application
+        </Text>
       </View>
     </View>
-  )
+  );
 
   const renderDescription = () => (
     <View style={styles.descriptionContainer}>
@@ -284,48 +338,66 @@ const HomeScreen = () => {
       <View style={styles.featureList}>
         <View style={styles.featureItem}>
           <Ionicons name="finger-print" size={20} color="#3B82F6" />
-          <Text style={styles.featureText}>Secure fingerprint authentication for quick attendance marking</Text>
+          <Text style={styles.featureText}>
+            Secure fingerprint authentication for quick attendance marking
+          </Text>
         </View>
         <View style={styles.featureItem}>
           <Ionicons name="location" size={20} color="#3B82F6" />
-          <Text style={styles.featureText}>Automatic location verification to ensure fair attendance</Text>
+          <Text style={styles.featureText}>
+            Automatic location verification to ensure fair attendance
+          </Text>
         </View>
         <View style={styles.featureItem}>
           <Ionicons name="time" size={20} color="#3B82F6" />
-          <Text style={styles.featureText}>Real-time attendance tracking for all KCCians events</Text>
+          <Text style={styles.featureText}>
+            Real-time attendance tracking for all KCCians events
+          </Text>
         </View>
       </View>
     </View>
-  )
+  );
 
   const renderQuickActions = () => (
     <View style={styles.quickActionsContainer}>
       <Text style={styles.sectionTitle}>Quick Actions</Text>
-      <Text style={styles.reminderText}>Have events today? Time in or Time out now!</Text>
+      <Text style={styles.reminderText}>
+        Have events today? Time in or Time out now!
+      </Text>
       <View style={styles.actionButtons}>
         {quickActions.map((action) => (
           <TouchableOpacity
             key={action.id}
-            style={[styles.actionButton, { backgroundColor: action.backgroundColor }]}
+            style={[
+              styles.actionButton,
+              { backgroundColor: action.backgroundColor },
+            ]}
             onPress={action.onPress}
             activeOpacity={0.8}
           >
-            <View style={[styles.actionIconContainer, { backgroundColor: action.color }]}>
+            <View
+              style={[
+                styles.actionIconContainer,
+                { backgroundColor: action.color },
+              ]}
+            >
               <Ionicons name={action.icon as any} size={24} color="#FFFFFF" />
             </View>
-            <Text style={[styles.actionTitle, { color: action.color }]}>{action.title}</Text>
+            <Text style={[styles.actionTitle, { color: action.color }]}>
+              {action.title}
+            </Text>
           </TouchableOpacity>
         ))}
       </View>
     </View>
-  )
+  );
 
   const renderRoleBasedActions = () => {
-    if (!user) return null
+    if (!user) return null;
 
-    const roleActions = []
+    const roleActions = [];
 
-    if (user.role === 'admin') {
+    if (user.role === "admin") {
       roleActions.push(
         {
           id: "manage-students",
@@ -343,8 +415,8 @@ const HomeScreen = () => {
           backgroundColor: "#ECFDF5",
           onPress: () => drawerNav.navigate("ActivityLog"),
         }
-      )
-    } else if (user.role === 'coordinator') {
+      );
+    } else if (user.role === "coordinator") {
       roleActions.push(
         {
           id: "manage-students",
@@ -362,8 +434,8 @@ const HomeScreen = () => {
           backgroundColor: "#EFF6FF",
           onPress: () => drawerNav.navigate("CreateEvent", { isEdit: false }),
         }
-      )
-    } else if (user.role === 'student') {
+      );
+    } else if (user.role === "student") {
       roleActions.push(
         {
           id: "check-in-out",
@@ -381,51 +453,72 @@ const HomeScreen = () => {
           backgroundColor: "#FFFBEB",
           onPress: () => drawerNav.navigate("Attendances"),
         }
-      )
+      );
     }
 
-    if (roleActions.length === 0) return null
+    if (roleActions.length === 0) return null;
 
     return (
       <View style={styles.quickActionsContainer}>
         <Text style={styles.sectionTitle}>
-          {user.role === 'admin' ? 'Admin Actions' :
-           user.role === 'coordinator' ? 'Coordinator Actions' :
-           'Student Actions'}
+          {user.role === "admin"
+            ? "Admin Actions"
+            : user.role === "coordinator"
+            ? "Coordinator Actions"
+            : "Student Actions"}
         </Text>
         <View style={styles.actionButtons}>
           {roleActions.map((action) => (
             <TouchableOpacity
               key={action.id}
-              style={[styles.actionButton, { backgroundColor: action.backgroundColor }]}
+              style={[
+                styles.actionButton,
+                { backgroundColor: action.backgroundColor },
+              ]}
               onPress={action.onPress}
               activeOpacity={0.8}
             >
-              <View style={[styles.actionIconContainer, { backgroundColor: action.color }]}>
+              <View
+                style={[
+                  styles.actionIconContainer,
+                  { backgroundColor: action.color },
+                ]}
+              >
                 <Ionicons name={action.icon as any} size={24} color="#FFFFFF" />
               </View>
-              <Text style={[styles.actionTitle, { color: action.color }]}>{action.title}</Text>
+              <Text style={[styles.actionTitle, { color: action.color }]}>
+                {action.title}
+              </Text>
             </TouchableOpacity>
           ))}
         </View>
       </View>
-    )
-  }
+    );
+  };
 
   const renderBottomNavigation = () => (
     <View style={styles.bottomNavigation}>
-      <TouchableOpacity style={styles.navItem} onPress={() => goToAuthScreen("checkin")} activeOpacity={0.7}>
+      <TouchableOpacity
+        style={styles.navItem}
+        onPress={() => goToAuthScreen("checkin")}
+        activeOpacity={0.7}
+      >
         <MaterialCommunityIcons name="fingerprint" size={24} color="#3B82F6" />
         <Text style={styles.navText}>Time In/Out</Text>
       </TouchableOpacity>
       {navigationItems.map((item) => (
-        <TouchableOpacity key={item.id} style={styles.navItem} onPress={item.onPress} activeOpacity={0.7}>
+        <TouchableOpacity
+          key={item.id}
+          style={styles.navItem}
+          onPress={item.onPress}
+          activeOpacity={0.7}
+        >
           <Ionicons name={item.icon as any} size={24} color="#6B7280" />
           <Text style={styles.navText}>{item.title}</Text>
         </TouchableOpacity>
       ))}
     </View>
-  )
+  );
 
   // Show loading screen during device verification
   if (isVerifying) {
@@ -439,10 +532,12 @@ const HomeScreen = () => {
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#3B82F6" />
           <Text style={styles.loadingText}>Registering device...</Text>
-          <Text style={styles.loadingSubtext}>Please wait while we register your device for secure access</Text>
+          <Text style={styles.loadingSubtext}>
+            Please wait while we register your device for secure access
+          </Text>
         </View>
       </SafeAreaView>
-    )
+    );
   }
 
   // Show error screen if device verification failed
@@ -462,14 +557,14 @@ const HomeScreen = () => {
             style={styles.retryButton}
             onPress={() => {
               // The hook will automatically retry registration
-              console.log("🔄 Retrying device registration...")
+              console.log("🔄 Retrying device registration...");
             }}
           >
             <Text style={styles.retryButtonText}>Retry</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
-    )
+    );
   }
 
   return (
@@ -487,7 +582,12 @@ const HomeScreen = () => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#3B82F6"]} tintColor="#3B82F6" />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={["#3B82F6"]}
+            tintColor="#3B82F6"
+          />
         }
       >
         {renderBanner()}
@@ -501,10 +601,16 @@ const HomeScreen = () => {
 
       {renderBottomNavigation()}
     </SafeAreaView>
-  )
-}
+  );
+};
 
 const styles = StyleSheet.create({
+  menuButton: {
+    padding: 8,
+    borderRadius: 12,
+    backgroundColor: "#F3F4F6",
+    marginRight: 12,
+  },
   container: {
     flex: 1,
     backgroundColor: "#F8FAFC",
@@ -812,6 +918,6 @@ const styles = StyleSheet.create({
     fontWeight: isIOS ? "600" : "bold",
     textAlign: "center",
   },
-})
+});
 
-export default HomeScreen
+export default HomeScreen;

@@ -3,20 +3,22 @@ import { Ionicons } from "@expo/vector-icons";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import * as LocalAuthentication from "expo-local-authentication";
-import {
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  User,
-} from "firebase/auth";
+import { router } from "expo-router";
+import * as SecureStore from "expo-secure-store";
+import { onAuthStateChanged, signInWithEmailAndPassword } from "firebase/auth";
 import {
   addDoc,
   collection,
   doc,
   getDoc,
+  getDocs,
+  query,
   serverTimestamp,
   updateDoc,
+  where,
 } from "firebase/firestore";
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
+
 import {
   ActivityIndicator,
   Alert,
@@ -42,7 +44,6 @@ import {
   storeBiometricCredentials,
 } from "../utils/biometric-login";
 import {
-  checkDeviceRegistration,
   getDeviceInfo,
   updateDeviceActivity,
   type DeviceInfo,
@@ -50,10 +51,27 @@ import {
 } from "../utils/device-security";
 
 const { width: screenWidth } = Dimensions.get("window");
-const isIOS = Platform.OS === "ios";
 
-// Responsive scaling
+// Comprehensive platform checks for all supported platforms
+const isAndroid = Platform.OS === "android";
+const isIOS = Platform.OS === "ios";
+const isWeb = Platform.OS === "web";
+const isWindows = Platform.OS === "windows";
+const isMacOS = Platform.OS === "macos";
+
+// Platform groups for easier conditional logic
+const isMobile = isAndroid || isIOS;
+const isDesktop = isWindows || isMacOS;
+const supportsBiometric = isMobile; // Only mobile platforms support biometric auth
+const supportsSecureStore = !isWeb; // Web doesn't support SecureStore
+
 const scale = (size: number) => {
+  if (isWeb) {
+    // On web, use a smaller scaling factor and cap the size
+    const baseWidth = 375;
+    const scaleFactor = Math.min(screenWidth / baseWidth, 1.2); // Cap at 1.2x
+    return Math.min(size * scaleFactor, size * 1.5); // Never exceed 1.5x original size
+  }
   const baseWidth = 375;
   return (screenWidth / baseWidth) * size;
 };
@@ -72,7 +90,7 @@ const LoginScreen = () => {
     "student"
   );
   const [biometricAvailable, setBiometricAvailable] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const [passwordError, setPasswordError] = useState("");
 
   // Biometric authentication hook
   const {
@@ -104,6 +122,10 @@ const LoginScreen = () => {
   // Check biometric login availability
   useEffect(() => {
     const checkBiometricAvailability = async () => {
+      if (Platform.OS === "web") {
+        setBiometricAvailable(false);
+        return;
+      }
       if (settings?.biometricEnabled && isSupported && isEnrolled) {
         const hasCredentials = await hasBiometricCredentials();
         setBiometricAvailable(hasCredentials);
@@ -253,6 +275,7 @@ const LoginScreen = () => {
 
     setLoading(true);
     setWaitingApproval(false);
+    setPasswordError(""); // Clear any previous error
     let deviceInfo: DeviceInfo | undefined;
 
     try {
@@ -300,10 +323,19 @@ const LoginScreen = () => {
       // Role validation
       const isStudent = !enhancedUserData.isAdmin;
 
-      if (selectedRole === "student" && !isStudent) {
+      if (selectedRole === "student" && enhancedUserData.isAdmin) {
         Alert.alert(
           "Access Denied",
-          "You are not a student. Please select the correct role."
+          "You are not a student. Please select the correct role (Admin)."
+        );
+        await auth.signOut();
+        return;
+      }
+
+      if (selectedRole === "admin" && !enhancedUserData.isAdmin) {
+        Alert.alert(
+          "Access Denied",
+          "You are not an admin. Please select the correct role (Student)."
         );
         await auth.signOut();
         return;
@@ -320,8 +352,10 @@ const LoginScreen = () => {
         return;
       }
 
-      // Device ownership verification
-      console.log("🔒 Verifying device ownership...");
+      // Device registration and blocking verification
+      console.log(
+        "🔒 Starting device registration and blocking verification..."
+      );
       if (!deviceInfo) {
         console.error("❌ Device info not available");
         await auth.signOut();
@@ -335,359 +369,89 @@ const LoginScreen = () => {
       // At this point, deviceInfo is guaranteed to be defined
       const deviceInfoSafe = deviceInfo as DeviceInfo;
 
-      // Check if user has a registered device
-      const userRegisteredDeviceId = userData?.registeredDeviceId;
+      // Step 1: Get current device ID
+      const currentDeviceId = deviceInfoSafe.deviceId;
+      console.log("📱 Current device ID:", currentDeviceId);
 
-      if (!userRegisteredDeviceId) {
-        // User has never registered a device - this should not happen if they signed up properly
-        console.log("⚠️ User has no registered device - this is unexpected");
-
-        // Log the device mismatch attempt
-        await logLoginActivity(
-          enhancedUserData,
-          deviceInfoSafe,
-          "device_mismatch"
+      // Skip device blocking logic on web due to inconsistent device IDs
+      if (!isWeb) {
+        // Step 2: Check if this device is already registered to a different user
+        // Query users collection for any user with this deviceId except current user
+        const usersQuery = query(
+          collection(db, "users"),
+          where("deviceId", "==", currentDeviceId)
         );
+        const deviceUsersSnapshot = await getDocs(usersQuery);
 
-        await auth.signOut();
+        let deviceAlreadyRegistered = false;
+        let registeredToCurrentUser = false;
 
-        Alert.alert(
-          "🔒 Device Not Registered",
-          `Your account is not properly registered to any device.\n\nThis is unexpected. Please contact the administrator to resolve this issue.`,
-          [
-            {
-              text: "Contact Admin",
-              onPress: () => {
-                // Navigation will be handled automatically by RootNavigator when user is signed out
-              },
-            },
-            { text: "OK", style: "default" },
-          ]
-        );
-        return;
-      }
+        deviceUsersSnapshot.forEach((doc: any) => {
+          const userData = doc.data();
+          if (doc.id !== user.uid) {
+            deviceAlreadyRegistered = true;
+            console.log(
+              "❌ Device already registered to another user:",
+              userData.email
+            );
+          } else {
+            registeredToCurrentUser = true;
+            console.log("✅ Device registered to current user");
+          }
+        });
 
-      // Check if the current device matches the user's registered device
-      if (userRegisteredDeviceId === deviceInfoSafe.deviceId) {
-        // ✅ Device matches - allow login
-        console.log("✅ Device matches registered device - allowing login");
-      } else {
-        // ❌ Device doesn't match registered device - check if user owns this device
-        console.log(
-          "🔍 Device doesn't match registered device, checking ownership..."
-        );
-
-        // Import the ownership verification function
-        const { verifyDeviceOwnership } = await import(
-          "../utils/device-security"
-        );
-
-        // Check if the current device is already registered to this user
-        const isDeviceOwner = await verifyDeviceOwnership(
-          user.uid,
-          deviceInfoSafe.deviceId
-        );
-
-        if (isDeviceOwner) {
-          // ✅ User owns this device - allow login and update registered device
+        // If device is registered to another user, block login
+        if (deviceAlreadyRegistered) {
           console.log(
-            "✅ User owns this device - allowing login and updating registered device"
+            "🚫 Blocking login - device registered to another account"
           );
+          // Log the device mismatch attempt
+          await logLoginActivity(
+            enhancedUserData,
+            deviceInfoSafe,
+            "device_mismatch"
+          );
+          await auth.signOut();
+          Alert.alert(
+            "Access Denied",
+            "This device is already registered to another account.",
+            [{ text: "OK" }]
+          );
+          return;
+        }
 
-          // Update user's registered device to the current device
+        // Step 3: If device not registered to current user, register it (first login on this device)
+        if (!registeredToCurrentUser) {
+          console.log("🔗 Registering device to user account (first login)");
+          // Update user document with deviceId
           await updateDoc(doc(db, "users", user.uid), {
-            registeredDeviceId: deviceInfoSafe.deviceId,
+            deviceId: currentDeviceId,
             deviceRegisteredAt: serverTimestamp(),
             lastDeviceUpdate: serverTimestamp(),
-            lastLoginDevice: deviceInfoSafe.deviceName,
-            lastLoginPlatform: deviceInfoSafe.platform,
-            updatedAt: serverTimestamp(),
           });
-
-          console.log("✅ User's registered device updated to current device");
-        } else {
-          // ❌ User doesn't own this device - check if it's registered to another user
-          const deviceCheck = await checkDeviceRegistration(
-            deviceInfoSafe.deviceId,
-            user.uid
-          );
-
-          if (deviceCheck.isRegistered) {
-            // Device is registered to another user - offer transfer option
-            console.log(
-              "🚫 Device is registered to another user - offering transfer"
-            );
-
-            // Log the device mismatch attempt
-            await logLoginActivity(
-              enhancedUserData,
-              deviceInfoSafe,
-              "device_mismatch"
-            );
-
-            // Don't sign out immediately - offer device transfer
-            Alert.alert(
-              "🔄 Device Transfer Required",
-              `This device is currently registered to:\n${
-                deviceCheck.registeredUserName || "Another Student"
-              } (${
-                deviceCheck.registeredUserEmail
-              })\n\nTo use this device with your account, you need to transfer ownership.\n\n⚠️ This will remove the device from the other user's account.\n\nWould you like to proceed with device transfer?`,
-              [
-                {
-                  text: "Transfer Device",
-                  style: "destructive",
-                  onPress: async () => {
-                    try {
-                      console.log("🔄 Starting device transfer process...");
-
-                      // Import the transfer function
-                      const { transferDeviceOwnership } = await import(
-                        "../utils/device-security"
-                      );
-
-                      // Transfer device ownership
-                      await transferDeviceOwnership(
-                        deviceInfoSafe.deviceId,
-                        deviceCheck.registeredUserId!, // From user
-                        user.uid, // To user
-                        user.email!, // To user email
-                        enhancedUserData.fullName ||
-                          enhancedUserData.displayName ||
-                          "", // To user name
-                        enhancedUserData.studentId || "", // To user student ID
-                        "user_initiated_transfer", // Transfer reason
-                        false // Not admin override
-                      );
-
-                      console.log("✅ Device transfer successful");
-
-                      // Update user's registered device
-                      await updateDoc(doc(db, "users", user.uid), {
-                        registeredDeviceId: deviceInfoSafe.deviceId,
-                        deviceRegisteredAt: serverTimestamp(),
-                        lastDeviceUpdate: serverTimestamp(),
-                        lastLoginDevice: deviceInfoSafe.deviceName,
-                        lastLoginPlatform: deviceInfoSafe.platform,
-                        updatedAt: serverTimestamp(),
-                      });
-
-                      // Clear any existing biometric credentials (they belong to previous user)
-                      try {
-                        const { clearBiometricCredentials } = await import(
-                          "../utils/biometric-login"
-                        );
-                        await clearBiometricCredentials();
-                        console.log(
-                          "✅ Cleared old biometric credentials after device transfer"
-                        );
-                      } catch (clearError) {
-                        console.warn(
-                          "⚠️ Failed to clear biometric credentials:",
-                          clearError
-                        );
-                        // Don't fail the transfer if clearing fails
-                      }
-
-                      // Update device activity
-                      await updateDeviceActivity(
-                        user.uid,
-                        deviceInfoSafe.deviceId
-                      );
-
-                      // Update last login timestamp
-                      await updateDoc(doc(db, "users", user.uid), {
-                        lastLogin: serverTimestamp(),
-                        updatedAt: serverTimestamp(),
-                      });
-
-                      // Log successful login activity
-                      await logLoginActivity(
-                        enhancedUserData,
-                        deviceInfoSafe,
-                        "success"
-                      );
-
-                      Alert.alert(
-                        "✅ Device Transfer Successful",
-                        `Device ownership has been transferred to your account.\n\nDevice: ${deviceInfoSafe.deviceName}\nPrevious Owner: ${deviceCheck.registeredUserName}\n\nYou can now use this device securely.`,
-                        [{ text: "Continue", style: "default" }]
-                      );
-                    } catch (transferError) {
-                      console.error(
-                        "❌ Device transfer failed:",
-                        transferError
-                      );
-
-                      // Log the failed transfer attempt
-                      await logLoginActivity(
-                        enhancedUserData,
-                        deviceInfoSafe,
-                        "device_mismatch"
-                      );
-
-                      await auth.signOut();
-
-                      Alert.alert(
-                        "Transfer Failed",
-                        `Failed to transfer device ownership: ${
-                          transferError instanceof Error
-                            ? transferError.message
-                            : String(transferError)
-                        }\n\nPlease contact the administrator for assistance.`,
-                        [
-                          {
-                            text: "Contact Admin",
-                            onPress: () => {
-                              // Navigation will be handled automatically by RootNavigator when user is signed out
-                            },
-                          },
-                          { text: "OK", style: "default" },
-                        ]
-                      );
-                    }
-                  },
-                },
-                {
-                  text: "Cancel",
-                  style: "cancel",
-                  onPress: async () => {
-                    // Log the cancelled transfer attempt
-                    await logLoginActivity(
-                      enhancedUserData,
-                      deviceInfoSafe,
-                      "device_mismatch"
-                    );
-                    await auth.signOut();
-                    // Navigation will be handled automatically by RootNavigator when user is signed out
-                  },
-                },
-              ]
-            );
-            return;
-          } else {
-            // Device is not registered to anyone - show re-registration prompt
-            console.log(
-              "🔄 Device not registered to anyone - showing re-registration prompt"
-            );
-
-            Alert.alert(
-              "🔄 Device Re-registration Required",
-              `Your device needs to be re-registered to your account.\n\nCurrent Device: ${deviceInfoSafe.deviceName}\nPlatform: ${deviceInfoSafe.platform}\n\nThis may happen if your device information changed or the registration was incomplete.\n\nWould you like to register this device to your account?`,
-              [
-                {
-                  text: "Register Device",
-                  onPress: async () => {
-                    try {
-                      console.log("🔐 Starting device re-registration...");
-
-                      // Import the registration function
-                      const { registerDeviceToUser } = await import(
-                        "../utils/device-security"
-                      );
-
-                      // Register the device
-                      await registerDeviceToUser(
-                        user.uid,
-                        user.email!,
-                        deviceInfoSafe,
-                        enhancedUserData.fullName ||
-                          enhancedUserData.displayName ||
-                          "",
-                        enhancedUserData.studentId || ""
-                      );
-
-                      // Update user document with new device info
-                      await updateDoc(doc(db, "users", user.uid), {
-                        registeredDeviceId: deviceInfoSafe.deviceId,
-                        deviceRegisteredAt: serverTimestamp(),
-                        lastDeviceUpdate: serverTimestamp(),
-                        lastLoginDevice: deviceInfoSafe.deviceName,
-                        lastLoginPlatform: deviceInfoSafe.platform,
-                        updatedAt: serverTimestamp(),
-                      });
-
-                      console.log("✅ Device re-registration successful");
-
-                      // Update device activity
-                      await updateDeviceActivity(
-                        user.uid,
-                        deviceInfoSafe.deviceId
-                      );
-
-                      // Update last login timestamp
-                      await updateDoc(doc(db, "users", user.uid), {
-                        lastLogin: serverTimestamp(),
-                        updatedAt: serverTimestamp(),
-                      });
-
-                      // Log successful login activity
-                      await logLoginActivity(
-                        enhancedUserData,
-                        deviceInfoSafe,
-                        "success"
-                      );
-
-                      Alert.alert(
-                        "✅ Device Registered Successfully",
-                        `Your device has been registered to your account.\n\nDevice: ${deviceInfoSafe.deviceName}\nYou can now log in securely.`,
-                        [{ text: "Continue", style: "default" }]
-                      );
-                    } catch (registrationError) {
-                      console.error(
-                        "❌ Device re-registration failed:",
-                        registrationError
-                      );
-
-                      // Log the failed registration attempt
-                      await logLoginActivity(
-                        enhancedUserData,
-                        deviceInfoSafe,
-                        "device_mismatch"
-                      );
-
-                      await auth.signOut();
-
-                      Alert.alert(
-                        "Registration Failed",
-                        `Failed to register your device: ${
-                          registrationError instanceof Error
-                            ? registrationError.message
-                            : String(registrationError)
-                        }\n\nPlease contact the administrator for assistance.`,
-                        [
-                          {
-                            text: "Contact Admin",
-                            onPress: () => {
-                              // Navigation will be handled automatically by RootNavigator when user is signed out
-                            },
-                          },
-                          { text: "OK", style: "default" },
-                        ]
-                      );
-                    }
-                  },
-                },
-                {
-                  text: "Cancel",
-                  style: "cancel",
-                  onPress: async () => {
-                    // Log the cancelled registration attempt
-                    await logLoginActivity(
-                      enhancedUserData,
-                      deviceInfoSafe,
-                      "device_mismatch"
-                    );
-                    await auth.signOut();
-                    // Navigation will be handled automatically by RootNavigator when user is signed out
-                  },
-                },
-              ]
-            );
-            return;
+          // Save device ID locally using SecureStore
+          try {
+            await SecureStore.setItemAsync("deviceId", currentDeviceId);
+            console.log("✅ Device ID saved to SecureStore");
+          } catch (error) {
+            console.warn("⚠️ Failed to save device ID to SecureStore:", error);
+            // Continue anyway, as Firestore is the source of truth
           }
+        } else {
+          console.log("✅ Device already registered to this user");
         }
+      } else {
+        console.log("🌐 Skipping device registration check on web platform");
+        // On web, still update device activity for logging purposes
+        await updateDoc(doc(db, "users", user.uid), {
+          lastLoginDevice: deviceInfoSafe.deviceName,
+          lastLoginPlatform: deviceInfoSafe.platform,
+          lastDeviceUpdate: serverTimestamp(),
+        });
       }
+
+      // Step 4: Proceed with login
+      console.log("✅ Device verification passed, proceeding with login");
 
       console.log("👤 User data loaded:", {
         name: enhancedUserData.fullName,
@@ -716,7 +480,7 @@ const LoginScreen = () => {
           settings?.biometricEnabled
         );
 
-        if (settings?.biometricEnabled) {
+        if (settings?.biometricEnabled && Platform.OS !== "web") {
           // Check biometric availability directly
           const hasHardware = await LocalAuthentication.hasHardwareAsync();
           const isEnrolled = await LocalAuthentication.isEnrolledAsync();
@@ -791,7 +555,7 @@ const LoginScreen = () => {
             console.log("❌ Biometric hardware not available or not enrolled");
           }
         } else {
-          console.log("❌ Biometric not enabled in settings");
+          console.log("❌ Biometric not enabled in settings or running on web");
         }
       } catch (error) {
         console.error("❌ Failed to store biometric credentials:", error);
@@ -800,6 +564,15 @@ const LoginScreen = () => {
 
       // Log successful login activity
       await logLoginActivity(enhancedUserData, deviceInfoSafe, "success");
+
+      // Navigate to Main app with appropriate initial screen based on user role
+      if (enhancedUserData.isAdmin) {
+        // navigation.navigate("Main", { screen: "Dashboard" });
+        router.push("/(tabs)/HomeScreen");
+      } else {
+        // navigation.navigate("Main", { screen: "Home" });
+        router.push("/(tabs)/HomeScreen");
+      }
 
       // Show success message for admin users
       if (enhancedUserData.isAdmin) {
@@ -824,18 +597,23 @@ const LoginScreen = () => {
 
       console.log(" Login process completed successfully");
     } catch (error: any) {
-      // Silent handling for wrong passwords - no logging or alerts
+      // Handle wrong passwords - show inline error on web, alert on mobile
       if (
         error.code === "auth/wrong-password" ||
         error.code === "auth/invalid-credential" ||
         error.code === "auth/invalid-login-credentials"
       ) {
-        // Show alert for wrong password with more info
-        Alert.alert(
-          "Incorrect Password",
-          "The password you entered is incorrect. Please try again.\n\nIf you forgot your password, use the 'Forgot Password' option.",
-          [{ text: "OK" }]
-        );
+        if (Platform.OS === "web") {
+          setPasswordError(
+            "The password you entered is incorrect. Please try again."
+          );
+        } else {
+          Alert.alert(
+            "Incorrect Password",
+            "The password you entered is incorrect. Please try again.\n\nIf you forgot your password, use the 'Forgot Password' option.",
+            [{ text: "OK" }]
+          );
+        }
         return;
       }
 
@@ -895,276 +673,257 @@ const LoginScreen = () => {
     );
   }
 
-  const handleCornerTap = () => {
-    if (!loading) {
-      navigation.reset({
-        index: 0,
-        routes: [{ name: "Welcome" }],
-      });
-    }
-  };
-
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : "height"}
       style={styles.container}
     >
-      {/* Hidden Navigation Areas - Four Corner Tap Areas */}
-      <TouchableOpacity
-        style={styles.topLeftCorner}
-        onPress={handleCornerTap}
-        activeOpacity={0}
-      />
-      <TouchableOpacity
-        style={styles.topRightCorner}
-        onPress={handleCornerTap}
-        activeOpacity={0}
-      />
-      <TouchableOpacity
-        style={styles.bottomLeftCorner}
-        onPress={handleCornerTap}
-        activeOpacity={0}
-      />
-      <TouchableOpacity
-        style={styles.bottomRightCorner}
-        onPress={handleCornerTap}
-        activeOpacity={0}
-      />
-
       <ScrollView
         contentContainerStyle={styles.scrollContainer}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Image
-          source={require("../assets/images/blue.png")}
-          style={styles.logo}
-          accessibilityLabel="SSAO Logo"
-        />
+        <View style={styles.contentWrapper}>
+          <Image
+            source={require("../assets/images/blue.png")}
+            style={styles.logo}
+            accessibilityLabel="SSAO Logo"
+          />
 
-        <View style={styles.card}>
-          <Text style={styles.title}>SSAO Attendance</Text>
-          <Text style={styles.subtitle}>Login to your account</Text>
+          <View style={styles.card}>
+            <Text style={styles.title}>SSAO Attendance</Text>
+            <Text style={styles.subtitle}>Login to your account</Text>
 
-          {/* Enhanced Security Notice */}
-          <View style={styles.securityNotice}>
-            <Ionicons
-              name="shield-checkmark"
-              size={scale(16)}
-              color="#10B981"
-            />
-            <Text style={styles.securityText}>
-              Device Authentication & Security Enabled
-            </Text>
-          </View>
-
-          <View style={styles.inputContainer}>
-            <Ionicons
-              name="mail"
-              size={scale(20)}
-              color="#408EE0"
-              style={styles.inputIcon}
-            />
-            <TextInput
-              placeholder="Email Address"
-              style={styles.input}
-              value={email}
-              onChangeText={setEmail}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholderTextColor="#9CA3AF"
-              accessibilityLabel="Email input"
-              accessibilityHint="Enter your registered email address"
-              editable={!loading}
-            />
-          </View>
-
-          <View style={styles.inputContainer}>
-            <Ionicons
-              name="lock-closed"
-              size={scale(20)}
-              color="#408EE0"
-              style={styles.inputIcon}
-            />
-            <TextInput
-              placeholder="Password"
-              style={styles.input}
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry={!showPassword}
-              placeholderTextColor="#9CA3AF"
-              accessibilityLabel="Password input"
-              accessibilityHint="Enter your password"
-              editable={!loading}
-            />
-            <TouchableOpacity
-              style={styles.eyeIcon}
-              onPress={() => setShowPassword(!showPassword)}
-              accessibilityLabel={
-                showPassword ? "Hide password" : "Show password"
-              }
-              disabled={loading}
-            >
+            {/* Enhanced Security Notice */}
+            <View style={styles.securityNotice}>
               <Ionicons
-                name={showPassword ? "eye-off" : "eye"}
-                size={scale(22)}
-                color="#408EE0"
+                name="shield-checkmark"
+                size={scale(16)}
+                color="#10B981"
               />
-            </TouchableOpacity>
-          </View>
+              <Text style={styles.securityText}>
+                Device Authentication & Security Enabled
+              </Text>
+            </View>
 
-          {/* Role Selection */}
-          <View style={styles.roleContainer}>
-            <Text style={styles.roleLabel}>Login as:</Text>
-            <View style={styles.roleButtons}>
+            <View style={styles.inputContainer}>
+              <Ionicons
+                name="mail"
+                size={scale(20)}
+                color="#408EE0"
+                style={styles.inputIcon}
+              />
+              <TextInput
+                placeholder="Email Address"
+                style={styles.input}
+                value={email}
+                onChangeText={setEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholderTextColor="#9CA3AF"
+                accessibilityLabel="Email input"
+                accessibilityHint="Enter your registered email address"
+                editable={!loading}
+              />
+            </View>
+
+            <View style={styles.inputContainer}>
+              <Ionicons
+                name="lock-closed"
+                size={scale(20)}
+                color="#408EE0"
+                style={styles.inputIcon}
+              />
+              <TextInput
+                placeholder="Password"
+                style={styles.input}
+                value={password}
+                onChangeText={(text) => {
+                  setPassword(text);
+                  if (passwordError) setPasswordError(""); // Clear error when password changes
+                }}
+                secureTextEntry={!showPassword}
+                placeholderTextColor="#9CA3AF"
+                accessibilityLabel="Password input"
+                accessibilityHint="Enter your password"
+                editable={!loading}
+              />
               <TouchableOpacity
-                style={[
-                  styles.roleButton,
-                  selectedRole === "student" && styles.selectedRoleButton,
-                ]}
-                onPress={() => setSelectedRole("student")}
+                style={styles.eyeIcon}
+                onPress={() => setShowPassword(!showPassword)}
+                accessibilityLabel={
+                  showPassword ? "Hide password" : "Show password"
+                }
                 disabled={loading}
               >
                 <Ionicons
-                  name="school"
-                  size={16}
-                  color={selectedRole === "student" ? "#FFFFFF" : "#408EE0"}
+                  name={showPassword ? "eye-off" : "eye"}
+                  size={scale(22)}
+                  color="#408EE0"
                 />
-                <Text
-                  style={[
-                    styles.roleButtonText,
-                    selectedRole === "student" && styles.selectedRoleButtonText,
-                  ]}
-                >
-                  Student
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[
-                  styles.roleButton,
-                  selectedRole === "admin" && styles.selectedRoleButton,
-                ]}
-                onPress={() => setSelectedRole("admin")}
-                disabled={loading}
-              >
-                <Ionicons
-                  name="shield-checkmark"
-                  size={16}
-                  color={selectedRole === "admin" ? "#FFFFFF" : "#408EE0"}
-                />
-                <Text
-                  style={[
-                    styles.roleButtonText,
-                    selectedRole === "admin" && styles.selectedRoleButtonText,
-                  ]}
-                >
-                  Admin
-                </Text>
               </TouchableOpacity>
             </View>
-          </View>
 
-          <TouchableOpacity
-            onPress={() => navigation.navigate("ForgotPassword")}
-            accessibilityLabel="Forgot password"
-            disabled={loading}
-          >
-            <Text style={styles.forgotPassword}>Forgot Password?</Text>
-          </TouchableOpacity>
+            {/* Password Error Text */}
+            {passwordError ? (
+              <Text style={styles.errorText}>{passwordError}</Text>
+            ) : null}
 
-          {/* Biometric Login Button */}
-          {biometricAvailable && (
+            {/* Role Selection */}
+            <View style={styles.roleContainer}>
+              <Text style={styles.roleLabel}>Login as:</Text>
+              <View style={styles.roleButtons}>
+                <TouchableOpacity
+                  style={[
+                    styles.roleButton,
+                    selectedRole === "student" && styles.selectedRoleButton,
+                  ]}
+                  onPress={() => setSelectedRole("student")}
+                  disabled={loading}
+                >
+                  <Ionicons
+                    name="school"
+                    size={16}
+                    color={selectedRole === "student" ? "#FFFFFF" : "#408EE0"}
+                  />
+                  <Text
+                    style={[
+                      styles.roleButtonText,
+                      selectedRole === "student" &&
+                        styles.selectedRoleButtonText,
+                    ]}
+                  >
+                    Student
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.roleButton,
+                    selectedRole === "admin" && styles.selectedRoleButton,
+                  ]}
+                  onPress={() => setSelectedRole("admin")}
+                  disabled={loading}
+                >
+                  <Ionicons
+                    name="shield-checkmark"
+                    size={16}
+                    color={selectedRole === "admin" ? "#FFFFFF" : "#408EE0"}
+                  />
+                  <Text
+                    style={[
+                      styles.roleButtonText,
+                      selectedRole === "admin" && styles.selectedRoleButtonText,
+                    ]}
+                  >
+                    Admin
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
             <TouchableOpacity
-              style={[styles.biometricButton, loading && styles.disabledButton]}
-              onPress={handleBiometricLogin}
+              onPress={() => navigation.navigate("ForgotPassword")}
+              accessibilityLabel="Forgot password"
               disabled={loading}
-              accessibilityLabel="Biometric login button"
+            >
+              <Text style={styles.forgotPassword}>Forgot Password?</Text>
+            </TouchableOpacity>
+
+            {/* Biometric Login Button */}
+            {supportsBiometric && (
+              <TouchableOpacity
+                style={[
+                  styles.biometricButton,
+                  loading && styles.disabledButton,
+                ]}
+                onPress={handleBiometricLogin}
+                disabled={loading}
+                accessibilityLabel="Biometric login button"
+                activeOpacity={0.8}
+              >
+                {loading ? (
+                  <View style={styles.loadingButtonContent}>
+                    <ActivityIndicator size="small" color="#408EE0" />
+                    <Text style={styles.loadingBiometricButtonText}>
+                      Authenticating...
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.biometricButtonContent}>
+                    <Ionicons name="finger-print" size={24} color="#408EE0" />
+                    <Text style={styles.biometricButtonText}>
+                      Login with Biometrics
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={[styles.loginButton, loading && styles.disabledButton]}
+              onPress={handleLogin}
+              disabled={loading}
+              accessibilityLabel="Login button"
               activeOpacity={0.8}
             >
               {loading ? (
                 <View style={styles.loadingButtonContent}>
-                  <ActivityIndicator size="small" color="#408EE0" />
-                  <Text style={styles.loadingBiometricButtonText}>
-                    Authenticating...
+                  <ActivityIndicator size="small" color="#fff" />
+                  <Text style={styles.loadingButtonText}>
+                    Verifying Device & Credentials...
                   </Text>
                 </View>
               ) : (
-                <View style={styles.biometricButtonContent}>
-                  <Ionicons name="finger-print" size={24} color="#408EE0" />
-                  <Text style={styles.biometricButtonText}>
-                    Login with Biometrics
-                  </Text>
+                <View style={styles.loginButtonContent}>
+                  <Ionicons name="log-in" size={20} color="#FFFFFF" />
+                  <Text style={styles.loginButtonText}>Log in </Text>
                 </View>
               )}
             </TouchableOpacity>
-          )}
 
-          <TouchableOpacity
-            style={[styles.loginButton, loading && styles.disabledButton]}
-            onPress={handleLogin}
-            disabled={loading}
-            accessibilityLabel="Login button"
-            activeOpacity={0.8}
-          >
-            {loading ? (
-              <View style={styles.loadingButtonContent}>
-                <ActivityIndicator size="small" color="#fff" />
-                <Text style={styles.loadingButtonText}>
-                  Verifying Device & Credentials...
+            {selectedRole === "student" && (
+              <View style={styles.signupContainer}>
+                <Text style={styles.noAccountText}>
+                  Don't have an account?{" "}
                 </Text>
-              </View>
-            ) : (
-              <View style={styles.loginButtonContent}>
-                <Ionicons name="log-in" size={20} color="#FFFFFF" />
-                <Text style={styles.loginButtonText}>Log in </Text>
+                <TouchableOpacity
+                  onPress={() => navigation.navigate("SignUp")}
+                  accessibilityLabel="Sign up link"
+                  disabled={loading}
+                >
+                  <Text style={styles.signupLink}>Sign Up</Text>
+                </TouchableOpacity>
               </View>
             )}
-          </TouchableOpacity>
-
-          <View style={styles.signupContainer}>
-            <Text style={styles.noAccountText}>Don't have an account? </Text>
-            <TouchableOpacity
-              onPress={() => navigation.navigate("SignUp")}
-              accessibilityLabel="Sign up link"
-              disabled={loading}
-            >
-              <Text style={styles.signupLink}>Sign Up</Text>
-            </TouchableOpacity>
           </View>
 
-          {/* Device Security Info */}
-          {/* <View style={styles.deviceSecurityInfo}>
-            <Ionicons name="information-circle" size={16} color="#6B7280" />
-            <Text style={styles.deviceSecurityText}>One student, one device policy for enhanced security</Text>
-          </View> */}
-        </View>
+          <View style={styles.footerLogos}>
+            <Image
+              source={require("../assets/images/cmat.png")}
+              style={styles.footerLogo}
+              accessibilityLabel="College of Management, Accountancy and Technology"
+            />
+            <Image
+              source={require("../assets/images/cwas.png")}
+              style={styles.footerLogo}
+              accessibilityLabel="College of Education, Arts and Sciences Logo"
+            />
+            <Image
+              source={require("../assets/images/ccj.png")}
+              style={styles.footerLogo}
+              accessibilityLabel="College of Criminal Justice Logo"
+            />
+          </View>
 
-        <View style={styles.footerLogos}>
-          <Image
-            source={require("../assets/images/cba.png")}
-            style={styles.footerLogo}
-            accessibilityLabel="College of Business Administration Logo"
-          />
-          <Image
-            source={require("../assets/images/ceas.png")}
-            style={styles.footerLogo}
-            accessibilityLabel="College of Education, Arts and Sciences Logo"
-          />
-          <Image
-            source={require("../assets/images/ccj.png")}
-            style={styles.footerLogo}
-            accessibilityLabel="College of Criminal Justice Logo"
-          />
-        </View>
-
-        <View style={styles.versionInfo}>
-          <Text style={styles.versionText}>
-            Supreme Students Affairs Organizations
-          </Text>
-          <Text style={styles.copyrightText}>
-            © 2025 Kabankalan Catholic College Inc.
-          </Text>
+          <View style={styles.versionInfo}>
+            <Text style={styles.versionText}>
+              Supreme Students Affairs Organizations
+            </Text>
+            <Text style={styles.copyrightText}>
+              © 2025 Kabankalan Catholic College Inc.
+            </Text>
+          </View>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -1175,58 +934,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#F8FAFC",
-  },
-  topLeftCorner: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    width: scale(80),
-    height: scale(80),
-    zIndex: 10,
-  },
-  topRightCorner: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    width: scale(80),
-    height: scale(80),
-    zIndex: 10,
-  },
-  bottomLeftCorner: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    width: scale(80),
-    height: scale(80),
-    zIndex: 10,
-  },
-  bottomRightCorner: {
-    position: "absolute",
-    bottom: 0,
-    right: 0,
-    width: scale(80),
-    height: scale(80),
-    zIndex: 10,
-  },
-  backButton: {
-    position: "absolute",
-    top: scale(50),
-    left: scale(20),
-    zIndex: 10,
-    padding: scale(8),
-    backgroundColor: "rgba(255, 255, 255, 0.9)",
-    borderRadius: scale(20),
-    ...Platform.select({
-      ios: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.2,
-        shadowRadius: 4,
-      },
-      android: {
-        elevation: 3,
-      },
-    }),
   },
   loadingContainer: {
     flex: 1,
@@ -1249,12 +956,17 @@ const styles = StyleSheet.create({
   scrollContainer: {
     flexGrow: 1,
     justifyContent: "center",
-    paddingHorizontal: scale(24),
+    paddingHorizontal: isWeb ? Math.min(screenWidth * 0.05, 40) : scale(24),
     paddingVertical: scale(40),
   },
+  contentWrapper: {
+    width: "100%",
+    maxWidth: isWeb ? 480 : "100%",
+    alignSelf: "center",
+  },
   logo: {
-    width: scale(140),
-    height: scale(140),
+    width: isWeb ? Math.min(scale(140), 120) : scale(140),
+    height: isWeb ? Math.min(scale(140), 120) : scale(140),
     resizeMode: "contain",
     alignSelf: "center",
     marginBottom: scale(20),
@@ -1262,7 +974,7 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: "#FFFFFF",
     borderRadius: scale(16),
-    padding: scale(24),
+    padding: isWeb ? Math.min(scale(24), 32) : scale(24),
     alignItems: "center",
     borderWidth: 1,
     borderColor: "#E5E7EB",
@@ -1277,17 +989,21 @@ const styles = StyleSheet.create({
       android: {
         elevation: 4,
       },
+      web: {
+        boxShadow:
+          "0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06)",
+      },
     }),
   },
   title: {
-    fontSize: scale(24),
+    fontSize: isWeb ? Math.min(scale(24), 28) : scale(24),
     fontWeight: isIOS ? "700" : "bold",
     color: "#408EE0",
     marginBottom: scale(4),
     textAlign: "center",
   },
   subtitle: {
-    fontSize: scale(14),
+    fontSize: isWeb ? Math.min(scale(14), 16) : scale(14),
     color: "#6B7280",
     marginBottom: scale(16),
     textAlign: "center",
@@ -1304,7 +1020,7 @@ const styles = StyleSheet.create({
     borderColor: "#FDE68A",
   },
   securityText: {
-    fontSize: scale(12),
+    fontSize: isWeb ? Math.min(scale(12), 13) : scale(12),
     color: "#D97706",
     fontWeight: isIOS ? "500" : "400",
     marginLeft: scale(6),
@@ -1319,14 +1035,14 @@ const styles = StyleSheet.create({
     backgroundColor: "#FAFAFA",
     marginBottom: scale(16),
     paddingHorizontal: scale(16),
-    paddingVertical: scale(16),
+    paddingVertical: isWeb ? Math.min(scale(16), 14) : scale(16),
   },
   inputIcon: {
     marginRight: scale(12),
   },
   input: {
     flex: 1,
-    fontSize: scale(16),
+    fontSize: isWeb ? Math.min(scale(16), 16) : scale(16),
     color: "#1F2937",
     fontWeight: isIOS ? "400" : "normal",
   },
@@ -1337,14 +1053,14 @@ const styles = StyleSheet.create({
   forgotPassword: {
     alignSelf: "flex-end",
     color: "#408EE0",
-    fontSize: scale(14),
+    fontSize: isWeb ? Math.min(scale(14), 14) : scale(14),
     fontWeight: isIOS ? "500" : "400",
     marginBottom: scale(24),
   },
   loginButton: {
     backgroundColor: "#408EE0",
     width: "100%",
-    paddingVertical: scale(16),
+    paddingVertical: isWeb ? Math.min(scale(16), 14) : scale(16),
     borderRadius: scale(12),
     alignItems: "center",
     marginBottom: scale(16),
@@ -1357,6 +1073,9 @@ const styles = StyleSheet.create({
       },
       android: {
         elevation: 4,
+      },
+      web: {
+        boxShadow: "0 4px 12px rgba(64, 142, 224, 0.3)",
       },
     }),
   },
@@ -1371,7 +1090,7 @@ const styles = StyleSheet.create({
   loginButtonText: {
     color: "#FFFFFF",
     fontWeight: isIOS ? "600" : "bold",
-    fontSize: scale(16),
+    fontSize: isWeb ? Math.min(scale(16), 16) : scale(16),
   },
   loadingButtonContent: {
     flexDirection: "row",
@@ -1381,7 +1100,7 @@ const styles = StyleSheet.create({
   loadingButtonText: {
     color: "#FFFFFF",
     fontWeight: isIOS ? "600" : "bold",
-    fontSize: scale(14),
+    fontSize: isWeb ? Math.min(scale(14), 14) : scale(14),
   },
   signupContainer: {
     flexDirection: "row",
@@ -1390,11 +1109,11 @@ const styles = StyleSheet.create({
   },
   noAccountText: {
     color: "#6B7280",
-    fontSize: scale(14),
+    fontSize: isWeb ? Math.min(scale(14), 14) : scale(14),
   },
   signupLink: {
     color: "#408EE0",
-    fontSize: scale(14),
+    fontSize: isWeb ? Math.min(scale(14), 14) : scale(14),
     fontWeight: isIOS ? "600" : "bold",
   },
   deviceSecurityInfo: {
@@ -1408,7 +1127,7 @@ const styles = StyleSheet.create({
     borderColor: "#E5E7EB",
   },
   deviceSecurityText: {
-    fontSize: scale(11),
+    fontSize: isWeb ? Math.min(scale(11), 12) : scale(11),
     color: "#6B7280",
     fontWeight: isIOS ? "400" : "normal",
     marginLeft: scale(6),
@@ -1422,8 +1141,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: scale(20),
   },
   footerLogo: {
-    width: scale(48),
-    height: scale(48),
+    width: isWeb ? Math.min(scale(48), 56) : scale(48),
+    height: isWeb ? Math.min(scale(48), 56) : scale(48),
     resizeMode: "contain",
   },
   versionInfo: {
@@ -1434,13 +1153,13 @@ const styles = StyleSheet.create({
     borderTopColor: "#E5E7EB",
   },
   versionText: {
-    fontSize: scale(12),
+    fontSize: isWeb ? Math.min(scale(12), 13) : scale(12),
     color: "#9CA3AF",
     fontWeight: isIOS ? "500" : "400",
     marginBottom: scale(4),
   },
   copyrightText: {
-    fontSize: scale(10),
+    fontSize: isWeb ? Math.min(scale(10), 11) : scale(10),
     color: "#9CA3AF",
     textAlign: "center",
   },
@@ -1449,7 +1168,7 @@ const styles = StyleSheet.create({
     marginBottom: scale(24),
   },
   roleLabel: {
-    fontSize: scale(14),
+    fontSize: isWeb ? Math.min(scale(14), 14) : scale(14),
     color: "#6B7280",
     fontWeight: isIOS ? "500" : "400",
     marginBottom: scale(12),
@@ -1465,7 +1184,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: scale(12),
+    paddingVertical: isWeb ? Math.min(scale(12), 12) : scale(12),
     paddingHorizontal: scale(8),
     borderRadius: scale(8),
     borderWidth: 1,
@@ -1478,7 +1197,7 @@ const styles = StyleSheet.create({
     borderColor: "#408EE0",
   },
   roleButtonText: {
-    fontSize: scale(12),
+    fontSize: isWeb ? Math.min(scale(12), 13) : scale(12),
     color: "#6B7280",
     fontWeight: isIOS ? "500" : "400",
   },
@@ -1489,7 +1208,7 @@ const styles = StyleSheet.create({
   biometricButton: {
     backgroundColor: "#FFFFFF",
     width: "100%",
-    paddingVertical: scale(16),
+    paddingVertical: isWeb ? Math.min(scale(16), 14) : scale(16),
     borderRadius: scale(12),
     alignItems: "center",
     marginBottom: scale(16),
@@ -1505,6 +1224,9 @@ const styles = StyleSheet.create({
       android: {
         elevation: 2,
       },
+      web: {
+        boxShadow: "0 2px 8px rgba(64, 142, 224, 0.2)",
+      },
     }),
   },
   biometricButtonContent: {
@@ -1515,12 +1237,21 @@ const styles = StyleSheet.create({
   biometricButtonText: {
     color: "#408EE0",
     fontWeight: isIOS ? "600" : "bold",
-    fontSize: scale(16),
+    fontSize: isWeb ? Math.min(scale(16), 16) : scale(16),
   },
   loadingBiometricButtonText: {
     color: "#408EE0",
     fontWeight: isIOS ? "600" : "bold",
-    fontSize: scale(14),
+    fontSize: isWeb ? Math.min(scale(14), 14) : scale(14),
+  },
+  errorText: {
+    color: "#DC2626",
+    fontSize: isWeb ? Math.min(scale(12), 13) : scale(12),
+    fontWeight: isIOS ? "400" : "normal",
+    textAlign: "left",
+    alignSelf: "flex-start",
+    marginBottom: scale(16),
+    marginTop: scale(-8),
   },
 });
 
